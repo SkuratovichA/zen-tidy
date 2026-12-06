@@ -7,6 +7,8 @@ interface ZenTab extends XULElement {
   readonly pinned: boolean;
   readonly closing: boolean;
   readonly group: ZenTabGroup | null;
+  /** The tab whose page opened this one; absent for a tab opened from the toolbar or a shortcut. */
+  readonly openerTab?: ZenTab | null;
   readonly linkedBrowser?: { readonly currentURI?: { readonly spec: string } };
 }
 
@@ -32,6 +34,8 @@ declare const gBrowser: {
   readonly tabs: readonly ZenTab[];
   readonly tabGroups?: readonly ZenTabGroup[];
   readonly selectedTabs: readonly ZenTab[];
+  readonly tabContainer: EventTarget;
+  moveTabAfter(tab: ZenTab, after: ZenTab): void;
   addTabGroup(tabs: readonly ZenTab[], options: { label: string; insertBefore?: ZenTab }): ZenTabGroup | null;
 };
 

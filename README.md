@@ -40,6 +40,7 @@ Gmail                      (fits nowhere, stays loose)
 | How to tidy | Your own instructions, in your own words: "group by ticket", "keep everything about one client together". |
 | What to send | Title with site and path, title with site, or title only. Query strings and fragments are never sent. |
 | Remember past groupings | Keeps the last 10 groups of each space, with up to 6 of their tabs, in `zen-tidy-memory.json` in your profile folder, and shows them to the model next time. If you rename a group or drag a tab into it after a tidy, the next tidy notices and treats that group as a correction that outweighs the rest. You can look at the memory and clear it in the settings. |
+| Keep new tabs in their group | Off by default. A link opened in a new tab (Cmd+click, middle click) from a tab inside a folder or a group opens right below that tab, in the same folder or group. Zen alone puts it at the top of the sidebar when the tab sits in a folder. |
 
 ## Install
 

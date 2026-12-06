@@ -109,6 +109,13 @@
   },
   {
     "type": "checkbox",
+    "property": "zen-tidy.follow_opener",
+    "label": "Keep new tabs in their group",
+    "defaultValue": false,
+    "description": "A link opened in a new tab (Cmd+click, middle click) from a tab that sits in a folder or a group opens right below that tab, inside the same folder or group, instead of at the top of the sidebar."
+  },
+  {
+    "type": "checkbox",
     "property": "zen-tidy.clear_memory",
     "label": "Clear the memory now",
     "defaultValue": false,

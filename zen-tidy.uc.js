@@ -100,6 +100,14 @@
       label: "Remember past groupings",
       default: true,
       description: "Remembers the last 10 groups of each space, with a few of their tabs, in zen-tidy-memory.json in your profile folder, and shows them to the model next time. A group you renamed or dragged a tab into after a tidy counts as a correction and weighs more."
+    },
+    {
+      key: "followOpener",
+      pref: "zen-tidy.follow_opener",
+      kind: "toggle",
+      label: "Keep new tabs in their group",
+      default: false,
+      description: "A link opened in a new tab (Cmd+click, middle click) from a tab that sits in a folder or a group opens right below that tab, inside the same folder or group, instead of at the top of the sidebar."
     }
   ];
   var CLEAR_MEMORY_PREF = "zen-tidy.clear_memory";
@@ -117,7 +125,8 @@
       baseUrl: text("baseUrl"),
       prompt: text("prompt"),
       urlMode: isOneOf(URL_MODES, urlMode) ? urlMode : "path",
-      useMemory: prefs2.boolean(prefOf("useMemory"), true)
+      useMemory: prefs2.boolean(prefOf("useMemory"), true),
+      followOpener: prefs2.boolean(prefOf("followOpener"), false)
     };
   }
 
@@ -746,6 +755,26 @@ ${ROW_SELECTOR}:has(.${BUTTON_CLASS}[state="running"]) toolbarseparator {
     return { ensure, remove, press };
   }
 
+  // src/core/follow.ts
+  var placementOf = (enabled, opened) => enabled && opened.openerGroup !== null && opened.openerGroup !== opened.ownGroup ? { kind: "join", group: opened.openerGroup } : { kind: "leave" };
+
+  // src/browser/follow.ts
+  var isTab = (target) => target instanceof Element && target.localName === "tab";
+  function followOpener(enabled) {
+    const onTabOpen = (event) => {
+      const tab = event.target;
+      if (!isTab(tab)) return;
+      const opener = tab.openerTab ?? null;
+      M(placementOf(enabled(), { openerGroup: opener?.group ?? null, ownGroup: tab.group })).with({ kind: "leave" }, () => {
+      }).with({ kind: "join" }, ({ group }) => {
+        group.addTabs([tab]);
+        if (opener) gBrowser.moveTabAfter(tab, opener);
+      }).exhaustive();
+    };
+    gBrowser.tabContainer.addEventListener("TabOpen", onTabOpen);
+    return () => gBrowser.tabContainer.removeEventListener("TabOpen", onTabOpen);
+  }
+
   // src/browser/main.ts
   var STYLE_ID = "zen-tidy-style";
   function start() {
@@ -773,6 +802,7 @@ ${ROW_SELECTOR}:has(.${BUTTON_CLASS}[state="running"]) toolbarseparator {
       }
     };
     Services.prefs.addObserver(CLEAR_MEMORY_PREF, clearObserver);
+    const stopFollowing = followOpener(() => readSettings(prefs).followOpener);
     window.gZenTidy = {
       tidy: run,
       readMemory,
@@ -780,6 +810,7 @@ ${ROW_SELECTOR}:has(.${BUTTON_CLASS}[state="running"]) toolbarseparator {
       /** Removes everything the mod added to this window. */
       stop() {
         observer.disconnect();
+        stopFollowing();
         Services.prefs.removeObserver(CLEAR_MEMORY_PREF, clearObserver);
         zenPorts.sorting([]);
         buttons2.remove();

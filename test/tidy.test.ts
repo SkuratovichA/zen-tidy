@@ -6,7 +6,7 @@ import type { HttpRequest } from "../src/core/provider.ts";
 import { describeFailure, tidy } from "../src/core/tidy.ts";
 import type { LiveGroup, SendProblem, TidyPorts } from "../src/core/tidy.ts";
 
-const SETTINGS: Settings = { provider: "claude", apiKey: "k", model: "", effort: "low", baseUrl: "", prompt: "", urlMode: "path", useMemory: true };
+const SETTINGS: Settings = { provider: "claude", apiKey: "k", model: "", effort: "low", baseUrl: "", prompt: "", urlMode: "path", useMemory: true, followOpener: false };
 
 const tab = (title: string): TabFacts => ({ title, url: `https://example.com/${encodeURIComponent(title)}?secret=1` });
 
