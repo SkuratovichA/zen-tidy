@@ -23,10 +23,11 @@ test("buildMessages carries the user's prompt, the tabs, existing groups and mem
     prompt: "  Group by ticket.  ",
     tabs: TABS,
     existingGroups: ["Lisbon"],
-    memory: [{ name: "PROJ-101", hosts: ["github.com"], examples: ["x"] }],
+    memory: [{ name: "PROJ-101", tabs: [{ title: "x" }], correctedByUser: true }],
   });
   assert.ok(system.startsWith("Group by ticket."));
   assert.ok(system.includes("pastGroups"));
+  assert.ok(system.includes("correctedByUser"));
   assert.ok(system.includes('{"groups":'));
   const payload = JSON.parse(user);
   assert.deepEqual(payload.tabs[0], {
@@ -90,37 +91,62 @@ test("extractJson is not fooled by braces inside strings", () => {
   });
 });
 
-test("rememberGroups counts hosts, keeps recent examples and does not mutate its input", () => {
-  const before = { version: 1, groups: { Lisbon: { hosts: { "kayak.com": 1 }, examples: ["old"], lastUsed: 1 } } };
-  const after = core.rememberGroups(before, [{ name: "Lisbon", tabs: [TABS[2], TABS[3], TABS[4]] }], 50);
-  assert.deepEqual(after.groups.Lisbon, {
-    hosts: { "kayak.com": 2, "booking.com": 1 },
-    examples: ["New Tab", "Hotels in Lisbon", "Lisbon flights", "old"],
-    lastUsed: 50,
-  });
-  assert.deepEqual(before.groups.Lisbon.hosts, { "kayak.com": 1 });
+const lisbon = { groupId: "g1", name: "Lisbon", tabs: [{ title: "Lisbon flights", url: "kayak.com/flights/PRG-LIS" }, { title: "Hotels in Lisbon", url: "booking.com/city/pt/lisbon.html" }] };
+
+test("rememberExamples stores what a tidy made, newest first, without mutating its input", () => {
+  const before = [{ groupId: "g0", name: "Old", tabs: [{ title: "a" }], corrected: false, at: 1 }];
+  const after = core.rememberExamples(before, [lisbon], { now: 50 });
+  assert.deepEqual(after, [{ ...lisbon, corrected: false, at: 50 }, before[0]]);
+  assert.equal(before.length, 1);
 });
 
-test("rememberGroups keeps only the most recently used groups", () => {
-  let memory;
-  for (let i = 0; i < 45; i++) {
-    memory = core.rememberGroups(memory, [{ name: `g${i}`, tabs: [TABS[2]] }], i);
-  }
-  const names = Object.keys(memory.groups);
-  assert.equal(names.length, 40);
-  assert.ok(names.includes("g44"));
-  assert.ok(!names.includes("g4"));
+test("rememberExamples leaves an untouched group alone when it is observed again", () => {
+  const stored = core.rememberExamples([], [lisbon], { now: 50 });
+  assert.deepEqual(core.rememberExamples(stored, [lisbon], { now: 90, observed: true }), stored);
+  const shrunk = { ...lisbon, tabs: lisbon.tabs.slice(0, 1) };
+  const [entry] = core.rememberExamples(stored, [shrunk], { now: 90, observed: true });
+  assert.equal(entry.corrected, false, "a closed tab is not a correction");
+  assert.equal(entry.tabs.length, 1);
 });
 
-test("memoryForPrompt lists recent groups first with their top hosts", () => {
-  const memory = {
-    groups: {
-      old: { hosts: { "a.com": 1 }, examples: ["a"], lastUsed: 1 },
-      fresh: { hosts: { "b.com": 1, "c.com": 5 }, examples: ["b"], lastUsed: 9 },
-    },
-  };
-  assert.deepEqual(core.memoryForPrompt(memory, 1), [{ name: "fresh", hosts: ["c.com", "b.com"], examples: ["b"] }]);
-  assert.deepEqual(core.memoryForPrompt(undefined), []);
+test("rememberExamples marks a rename, a dragged-in tab and a hand-made group as corrections", () => {
+  const stored = core.rememberExamples([], [lisbon], { now: 50 });
+  const renamed = core.rememberExamples(stored, [{ ...lisbon, name: "Trip to Lisbon" }], { now: 90, observed: true });
+  assert.deepEqual([renamed[0].name, renamed[0].corrected, renamed[0].at], ["Trip to Lisbon", true, 90]);
+  const gained = core.rememberExamples(stored, [{ ...lisbon, tabs: [...lisbon.tabs, { title: "TAP check-in" }] }], { now: 90, observed: true });
+  assert.equal(gained[0].corrected, true);
+  const byHand = core.rememberExamples(stored, [{ groupId: "g9", name: "Taxes", tabs: [{ title: "Form" }] }], { now: 90, observed: true });
+  assert.deepEqual(byHand.map(e => [e.name, e.corrected]), [["Taxes", true], ["Lisbon", false]]);
+});
+
+test("rememberExamples keeps a correction when a later tidy adds tabs to the group", () => {
+  const corrected = core.rememberExamples([], [lisbon], { now: 50, observed: true });
+  const [entry] = core.rememberExamples(corrected, [{ ...lisbon, tabs: [...lisbon.tabs, { title: "x" }] }], { now: 60 });
+  assert.equal(entry.corrected, true);
+  assert.equal(entry.tabs.length, 3);
+});
+
+test("rememberExamples keeps ten groups and six tabs of each, and a truncated group never looks corrected", () => {
+  let examples = [];
+  for (let i = 0; i < 14; i++) examples = core.rememberExamples(examples, [{ groupId: `g${i}`, name: `n${i}`, tabs: [{ title: "t" }] }], { now: i });
+  assert.deepEqual(examples.map(e => e.name), ["n13", "n12", "n11", "n10", "n9", "n8", "n7", "n6", "n5", "n4"]);
+  const big = { groupId: "big", name: "Big", tabs: Array.from({ length: 8 }, (_, i) => ({ title: `t${i}` })) };
+  const stored = core.rememberExamples([], [big], { now: 1 });
+  assert.equal(stored[0].tabs.length, 6);
+  const reordered = { ...big, tabs: [...big.tabs].reverse() };
+  assert.equal(core.rememberExamples(stored, [reordered], { now: 2, observed: true })[0].corrected, false);
+});
+
+test("examplesForPrompt sends names and tabs and flags the user's corrections", () => {
+  const examples = [
+    { groupId: "a", name: "A", tabs: [{ title: "x" }], corrected: true, at: 2 },
+    { groupId: "b", name: "B", tabs: [{ title: "y", url: "b.com" }], corrected: false, at: 1 },
+  ];
+  assert.deepEqual(core.examplesForPrompt(examples), [
+    { name: "A", tabs: [{ title: "x" }], correctedByUser: true },
+    { name: "B", tabs: [{ title: "y", url: "b.com" }] },
+  ]);
+  assert.deepEqual(core.examplesForPrompt(undefined), []);
 });
 
 test("resolveProvider defaults to Claude Haiku and names what is missing", () => {

@@ -1,0 +1,25 @@
+[
+  {
+    "namespace": "zenTidy",
+    "functions": [
+      { "name": "start", "type": "function", "async": true, "parameters": [] },
+      { "name": "getSettings", "type": "function", "async": true, "parameters": [] },
+      {
+        "name": "setSetting",
+        "type": "function",
+        "async": true,
+        "parameters": [
+          { "name": "name", "type": "string" },
+          { "name": "value", "choices": [{ "type": "string" }, { "type": "boolean" }] }
+        ]
+      },
+      { "name": "getMemory", "type": "function", "async": true, "parameters": [] },
+      {
+        "name": "clearMemory",
+        "type": "function",
+        "async": true,
+        "parameters": [{ "name": "spaceId", "type": "string", "optional": true }]
+      }
+    ]
+  }
+]

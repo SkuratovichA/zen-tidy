@@ -1,0 +1,22 @@
+{
+  "manifest_version": 2,
+  "name": "Zen Tidy",
+  "version": "0.1.0",
+  "description": "A Tidy button next to Clear in Zen Browser: an LLM sorts your loose tabs into tab groups by subject.",
+  "homepage_url": "https://github.com/SkuratovichA/zen-tidy",
+  "browser_specific_settings": {
+    "gecko": { "id": "zen-tidy@skuratovicha.github.io" }
+  },
+  "background": { "scripts": ["background.js"] },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "experiment_apis": {
+    "zenTidy": {
+      "schema": "schema.json",
+      "parent": {
+        "scopes": ["addon_parent"],
+        "script": "api.js",
+        "paths": [["zenTidy"]]
+      }
+    }
+  }
+}

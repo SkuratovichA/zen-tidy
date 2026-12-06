@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name           Zen Tidy
-// @description    A Tidy button opposite Clear: an LLM sorts the loose tabs of the space into tab groups.
+// @description    A Tidy button next to Clear: an LLM sorts the loose tabs of the space into tab groups.
 // @include        chrome://browser/content/browser.xhtml
 // ==/UserScript==
 
@@ -28,9 +28,24 @@ const ZenTidyCore = (() => {
     custom: { kind: "openai", baseUrl: "", model: "" },
   };
 
-  const MEMORY_MAX_GROUPS = 40;
-  const MEMORY_MAX_EXAMPLES = 4;
-  const MEMORY_MAX_HOSTS = 6;
+  const MEMORY_MAX_EXAMPLES = 10;
+  const EXAMPLE_MAX_TABS = 6;
+
+  const CSS = `
+.pinned-tabs-container-separator .zen-tidy-button[busy] {
+  pointer-events: none;
+}
+.pinned-tabs-container-separator .zen-tidy-button[busy] .toolbarbutton-text {
+  opacity: 1 !important;
+  animation: zen-tidy-pulse 1s ease-in-out infinite;
+}
+@keyframes zen-tidy-pulse {
+  50% { opacity: 0.3; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pinned-tabs-container-separator .zen-tidy-button[busy] .toolbarbutton-text { animation: none; }
+}
+`;
 
   /** Host of a URL, or "" when it has none (about:, file:, garbage). */
   function hostOf(url) {
@@ -51,20 +66,23 @@ const ZenTidyCore = (() => {
     return pathname === "/" ? host : host + pathname;
   }
 
+  /** A tab as it is sent to the provider and kept in the memory: its title, and its address cut down to what the user allows. */
+  function shareTab({ title, url }, urlMode = "path") {
+    const shared = shareableUrl(url, urlMode);
+    return shared ? { title, url: shared } : { title };
+  }
+
   /** The system and user texts of one tidy request. */
   function buildMessages({ prompt, tabs, existingGroups = [], memory = [], urlMode = "path" }) {
     const payload = {
-      tabs: tabs.map(({ id, title, url }) => {
-        const shared = shareableUrl(url, urlMode);
-        return shared ? { id, title, url: shared } : { id, title };
-      }),
+      tabs: tabs.map(({ id, title, url }) => ({ id, ...shareTab({ title, url }, urlMode) })),
     };
     if (existingGroups.length) payload.existingGroups = existingGroups;
     if (memory.length) payload.pastGroups = memory;
     const system = [
       (prompt || "").trim() || DEFAULT_PROMPT,
       memory.length
-        ? "pastGroups shows how this person's tabs were grouped before: follow the same habits and reuse a past name when the subject is the same."
+        ? "pastGroups shows how this person's tabs were grouped before: follow the same habits and reuse a past name when the subject is the same. A group marked correctedByUser was renamed or rearranged by hand after an earlier tidy, so it outweighs everything else."
         : "",
       OUTPUT_RULES,
     ]
@@ -126,39 +144,42 @@ const ZenTidyCore = (() => {
     return [...byKey.values()].filter(group => group.tabIds.length >= (group.existing ? 1 : 2));
   }
 
-  /** Records applied groups: per group name, which hosts landed there and a few example titles. Returns a new memory object. */
-  function rememberGroups(memory, applied, now = Date.now()) {
-    const groups = { ...(memory?.groups ?? {}) };
-    for (const { name, tabs } of applied) {
-      const previous = groups[name] ?? { hosts: {}, examples: [], lastUsed: 0 };
-      const hosts = { ...previous.hosts };
-      const examples = [...previous.examples];
-      for (const { title, url } of tabs) {
-        const host = hostOf(url);
-        if (host) hosts[host] = (hosts[host] ?? 0) + 1;
-        if (title && !examples.includes(title)) examples.unshift(title);
+  const tabKey = tab => `${tab.title}\n${tab.url ?? ""}`;
+
+  /**
+   * Updates one space's list of remembered groups and returns the new list, newest first, ten at most.
+   * `groups` are `{ groupId, name, tabs: [{ title, url? }] }` with tabs already cut down by shareTab.
+   * With `observed: false` they are what a tidy has just made. With `observed: true` they are the groups
+   * as they stand before the next tidy: one that was renamed, or holds a tab the memory did not put there,
+   * or was made by hand, is marked `corrected`.
+   */
+  function rememberExamples(examples = [], groups, { now = Date.now(), observed = false } = {}) {
+    const next = [...examples];
+    for (const { groupId, name, tabs } of groups) {
+      if (!name || !tabs.length) continue;
+      const index = next.findIndex(example => example.groupId === groupId);
+      const previous = index >= 0 ? next[index] : null;
+      const entry = { groupId, name, tabs: tabs.slice(0, EXAMPLE_MAX_TABS), corrected: previous?.corrected ?? false, at: now };
+      if (tabs.length > EXAMPLE_MAX_TABS) entry.more = true;
+      if (observed) {
+        if (!previous) entry.corrected = true;
+        else {
+          const known = new Set(previous.tabs.map(tabKey));
+          const renamed = previous.name !== name;
+          const gained = !previous.more && entry.tabs.some(tab => !known.has(tabKey(tab)));
+          if (renamed || gained) entry.corrected = true;
+          else entry.at = previous.at;
+        }
       }
-      groups[name] = { hosts, examples: examples.slice(0, MEMORY_MAX_EXAMPLES), lastUsed: now };
+      if (previous) next[index] = entry;
+      else next.push(entry);
     }
-    const kept = Object.entries(groups)
-      .sort(([, a], [, b]) => b.lastUsed - a.lastUsed)
-      .slice(0, MEMORY_MAX_GROUPS);
-    return { version: 1, groups: Object.fromEntries(kept) };
+    return next.sort((a, b) => b.at - a.at).slice(0, MEMORY_MAX_EXAMPLES);
   }
 
-  /** The part of the memory that goes into a request: most recent groups first, top hosts and example titles. */
-  function memoryForPrompt(memory, limit = 20) {
-    return Object.entries(memory?.groups ?? {})
-      .sort(([, a], [, b]) => b.lastUsed - a.lastUsed)
-      .slice(0, limit)
-      .map(([name, { hosts, examples }]) => ({
-        name,
-        hosts: Object.entries(hosts)
-          .sort(([, a], [, b]) => b - a)
-          .slice(0, MEMORY_MAX_HOSTS)
-          .map(([host]) => host),
-        examples,
-      }));
+  /** The remembered groups as they go into a request. */
+  function examplesForPrompt(examples = []) {
+    return examples.map(({ name, tabs, corrected }) => (corrected ? { name, tabs, correctedByUser: true } : { name, tabs }));
   }
 
   /** Fills a provider preset with the user's overrides and says what is missing. */
@@ -236,8 +257,10 @@ const ZenTidyCore = (() => {
     buildMessages,
     extractJson,
     parsePlan,
-    rememberGroups,
-    memoryForPrompt,
+    shareTab,
+    rememberExamples,
+    examplesForPrompt,
+    CSS,
     resolveProvider,
     buildRequest,
     extractReplyText,
@@ -253,6 +276,8 @@ if (typeof module !== "undefined") module.exports = ZenTidyCore;
 if (typeof window !== "undefined" && window.gBrowser && !window.gZenTidy) {
   const PREF = "zen-tidy.";
   const BUTTON_CLASS = "zen-tidy-button";
+  const STYLE_ID = "zen-tidy-style";
+  const CLEAR_SELECTOR = ".zen-workspace-close-unpinned-tabs-button";
   const MEMORY_FILE = "zen-tidy-memory.json";
 
   const pref = (name, fallback = "") => {
@@ -269,21 +294,29 @@ if (typeof window !== "undefined" && window.gBrowser && !window.gZenTidy) {
 
   const memoryPath = () => PathUtils.join(PathUtils.profileDir, MEMORY_FILE);
 
+  /** The memory file: `{ version: 2, spaces: { <space id>: { examples: [...] } } }`. */
   async function readMemory() {
     try {
-      return await IOUtils.readJSON(memoryPath());
-    } catch {
-      return { version: 1, groups: {} };
-    }
+      const memory = await IOUtils.readJSON(memoryPath());
+      if (memory?.version === 2 && memory.spaces) return memory;
+    } catch {}
+    return { version: 2, spaces: {} };
   }
+
+  async function clearMemory(spaceId) {
+    if (!spaceId) return IOUtils.remove(memoryPath(), { ignoreAbsent: true });
+    const memory = await readMemory();
+    delete memory.spaces[spaceId];
+    return IOUtils.writeJSON(memoryPath(), memory);
+  }
+
+  const activeSpace = () => window.gZenWorkspaces?.activeWorkspace || "default";
 
   const inActiveSpace = tab => {
     const active = window.gZenWorkspaces?.activeWorkspace;
     const own = tab.getAttribute("zen-workspace-id");
     return !active || !own || own === active;
   };
-
-  const isPlainGroup = group => group && !group.isZenFolder && !group.pinned;
 
   /** Unpinned tabs of the active space that sit in no group and no folder. */
   function looseTabs() {
@@ -302,9 +335,15 @@ if (typeof window !== "undefined" && window.gBrowser && !window.gZenTidy) {
   /** Tab groups (not Zen folders) among the unpinned tabs of the active space. */
   function plainGroups() {
     return (gBrowser.tabGroups ?? []).filter(
-      group => isPlainGroup(group) && group.tabs.length && group.tabs.every(tab => !tab.pinned && inActiveSpace(tab))
+      group =>
+        !group.isZenFolder &&
+        !group.pinned &&
+        group.tabs.length &&
+        group.tabs.every(tab => !tab.pinned && inActiveSpace(tab))
     );
   }
+
+  const tabFacts = tab => ({ title: tab.label, url: tab.linkedBrowser?.currentURI?.spec ?? "" });
 
   async function askModel(messages) {
     const resolved = ZenTidyCore.resolveProvider({
@@ -333,55 +372,70 @@ if (typeof window !== "undefined" && window.gBrowser && !window.gZenTidy) {
     const tabs = looseTabs().filter(tab => !selected || selected.has(tab));
     if (tabs.length < 2) return { grouped: 0, groups: 0 };
 
+    const urlMode = pref("url_mode", "path");
     const groups = plainGroups();
-    const useMemory = pref("use_memory", true);
-    const memory = useMemory ? await readMemory() : null;
-    const described = tabs.map((tab, id) => ({
-      id,
-      title: tab.label,
-      url: tab.linkedBrowser?.currentURI?.spec ?? "",
-    }));
+    const groupNames = groups.map(group => group.label).filter(Boolean);
+    const describeGroup = group => ({
+      groupId: group.id,
+      name: group.label,
+      tabs: group.tabs.map(tab => ZenTidyCore.shareTab(tabFacts(tab), urlMode)),
+    });
 
+    // What the groups look like now, before this tidy, is where the user's own
+    // renames and drags since the last tidy show up.
+    const useMemory = pref("use_memory", true);
+    const space = activeSpace();
+    const memory = useMemory ? await readMemory() : null;
+    let examples = memory
+      ? ZenTidyCore.rememberExamples(memory.spaces[space]?.examples, groups.map(describeGroup), { observed: true })
+      : [];
+
+    const described = tabs.map((tab, id) => ({ id, ...tabFacts(tab) }));
     const reply = await askModel(
       ZenTidyCore.buildMessages({
         prompt: pref("prompt"),
         tabs: described,
-        existingGroups: groups.map(group => group.label).filter(Boolean),
-        memory: memory ? ZenTidyCore.memoryForPrompt(memory) : [],
-        urlMode: pref("url_mode", "path"),
+        existingGroups: groupNames,
+        memory: ZenTidyCore.examplesForPrompt(examples),
+        urlMode,
       })
     );
     const plan = ZenTidyCore.parsePlan(reply, {
       tabIds: described.map(tab => tab.id),
-      existingGroupNames: groups.map(group => group.label).filter(Boolean),
+      existingGroupNames: groupNames,
     });
 
-    const applied = [];
+    const touched = [];
+    let grouped = 0;
     for (const { name, tabIds } of plan) {
       const members = tabIds.map(id => tabs[id]).filter(tab => tab.isConnected && !tab.closing && !tab.group);
-      const existing = groups.find(group => group.label === name);
-      if (existing) {
+      let group = groups.find(each => each.label === name);
+      if (group) {
         if (!members.length) continue;
-        existing.addTabs(members);
+        group.addTabs(members);
       } else {
         if (members.length < 2) continue;
-        gBrowser.addTabGroup(members, { label: name, insertBefore: members[0] });
+        group = gBrowser.addTabGroup(members, { label: name, insertBefore: members[0] });
       }
-      applied.push({ name, tabs: members.map(tab => described[tabs.indexOf(tab)]) });
+      grouped += members.length;
+      if (group) touched.push(group);
     }
 
-    if (useMemory && applied.length) {
-      await IOUtils.writeJSON(memoryPath(), ZenTidyCore.rememberGroups(memory, applied));
+    if (memory) {
+      examples = ZenTidyCore.rememberExamples(examples, touched.map(describeGroup));
+      memory.spaces[space] = { examples };
+      await IOUtils.writeJSON(memoryPath(), memory);
     }
-    return { grouped: applied.reduce((sum, group) => sum + group.tabs.length, 0), groups: applied.length };
+    return { grouped, groups: touched.length };
   }
 
   let running = false;
+  const buttons = () => document.querySelectorAll(`.${BUTTON_CLASS}`);
 
   async function onCommand(button) {
     if (running) return;
     running = true;
-    for (const each of document.querySelectorAll(`.${BUTTON_CLASS}`)) each.setAttribute("busy", "true");
+    for (const each of buttons()) each.setAttribute("busy", "true");
     try {
       const { grouped, groups } = await tidy();
       button.setAttribute("tooltiptext", groups ? `Tidied ${grouped} tabs into ${groups} groups` : "Nothing to tidy");
@@ -391,11 +445,11 @@ if (typeof window !== "undefined" && window.gBrowser && !window.gZenTidy) {
       Services.prompt.alert(window, "Zen Tidy", String(error.message ?? error));
     } finally {
       running = false;
-      for (const each of document.querySelectorAll(`.${BUTTON_CLASS}`)) each.removeAttribute("busy");
+      for (const each of buttons()) each.removeAttribute("busy");
     }
   }
 
-  /** Puts a Tidy button at the start of every separator row, opposite Zen's Clear button. */
+  /** Puts a Tidy button right before Zen's Clear button in every separator row; it inherits Clear's look from Zen's own stylesheet. */
   function ensureButtons() {
     for (const row of document.querySelectorAll(".pinned-tabs-container-separator")) {
       if (row.querySelector(`.${BUTTON_CLASS}`)) continue;
@@ -404,7 +458,9 @@ if (typeof window !== "undefined" && window.gBrowser && !window.gZenTidy) {
       button.setAttribute("label", "Tidy");
       button.setAttribute("tooltiptext", "Sort unpinned tabs into groups");
       button.addEventListener("command", () => onCommand(button));
-      row.prepend(button);
+      const clear = row.querySelector(CLEAR_SELECTOR);
+      if (clear) clear.before(button);
+      else row.append(button);
     }
   }
 
@@ -418,14 +474,42 @@ if (typeof window !== "undefined" && window.gBrowser && !window.gZenTidy) {
     });
   };
 
-  const start = () => {
-    ensureButtons();
-    // Zen builds one separator row per space, and builds them lazily.
-    const root = document.getElementById("tabbrowser-tabs") ?? document.documentElement;
-    new MutationObserver(scheduleEnsure).observe(root, { childList: true, subtree: true });
+  // Zen builds one separator row per space, and builds them lazily.
+  const observer = new MutationObserver(scheduleEnsure);
+
+  // Sine's settings can only flip preferences, so "clear the memory" is a checkbox that unticks itself.
+  const clearPrefObserver = {
+    observe() {
+      if (!pref("clear_memory", false)) return;
+      clearMemory().finally(() => Services.prefs.setBoolPref(PREF + "clear_memory", false));
+    },
   };
 
-  window.gZenTidy = { tidy, core: ZenTidyCore };
-  if (window.gBrowserInit?.delayedStartupFinished) start();
+  const start = () => {
+    if (!document.getElementById(STYLE_ID)) {
+      const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
+      style.id = STYLE_ID;
+      style.textContent = ZenTidyCore.CSS;
+      document.documentElement.appendChild(style);
+    }
+    ensureButtons();
+    observer.observe(document.getElementById("tabbrowser-tabs") ?? document.documentElement, {
+      childList: true,
+      subtree: true,
+    });
+    Services.prefs.addObserver(PREF + "clear_memory", clearPrefObserver);
+  };
+
+  /** Removes everything the mod added to this window. */
+  const stop = () => {
+    observer.disconnect();
+    Services.prefs.removeObserver(PREF + "clear_memory", clearPrefObserver);
+    for (const each of buttons()) each.remove();
+    document.getElementById(STYLE_ID)?.remove();
+    delete window.gZenTidy;
+  };
+
+  window.gZenTidy = { tidy, stop, readMemory, clearMemory, activeSpace, core: ZenTidyCore };
+  if (document.readyState === "complete") start();
   else window.addEventListener("load", start, { once: true });
 }

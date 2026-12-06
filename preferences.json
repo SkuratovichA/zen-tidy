@@ -5,9 +5,18 @@
     "property": "zen-tidy.provider",
     "defaultValue": "claude",
     "options": [
-      { "label": "Claude (Anthropic API)", "value": "claude" },
-      { "label": "OpenAI", "value": "openai" },
-      { "label": "Custom OpenAI-compatible API (OpenRouter, Ollama, ...)", "value": "custom" }
+      {
+        "label": "Claude (Anthropic API)",
+        "value": "claude"
+      },
+      {
+        "label": "OpenAI",
+        "value": "openai"
+      },
+      {
+        "label": "Custom OpenAI-compatible API (OpenRouter, Ollama, ...)",
+        "value": "custom"
+      }
     ]
   },
   {
@@ -32,10 +41,22 @@
     "property": "zen-tidy.effort",
     "defaultValue": "low",
     "options": [
-      { "label": "Low", "value": "low" },
-      { "label": "Medium", "value": "medium" },
-      { "label": "High", "value": "high" },
-      { "label": "Do not send (for models without an effort setting)", "value": "" }
+      {
+        "label": "Low",
+        "value": "low"
+      },
+      {
+        "label": "Medium",
+        "value": "medium"
+      },
+      {
+        "label": "High",
+        "value": "high"
+      },
+      {
+        "label": "Do not send (for models without an effort setting)",
+        "value": ""
+      }
     ]
   },
   {
@@ -60,9 +81,18 @@
     "property": "zen-tidy.url_mode",
     "defaultValue": "path",
     "options": [
-      { "label": "Title, site and path (best grouping)", "value": "path" },
-      { "label": "Title and site", "value": "host" },
-      { "label": "Title only", "value": "none" }
+      {
+        "label": "Title, site and path (best grouping)",
+        "value": "path"
+      },
+      {
+        "label": "Title and site",
+        "value": "host"
+      },
+      {
+        "label": "Title only",
+        "value": "none"
+      }
     ],
     "description": "Query strings and fragments are never sent."
   },
@@ -71,6 +101,13 @@
     "label": "Remember past groupings",
     "property": "zen-tidy.use_memory",
     "defaultValue": true,
-    "description": "Keeps group names, their sites and a few example titles in zen-tidy-memory.json in your profile folder and shows them to the model so it groups the same way next time. Delete the file to forget."
+    "description": "Remembers the last 10 groups of each space, with a few of their tabs, in zen-tidy-memory.json in your profile folder, and shows them to the model next time. A group you renamed or dragged a tab into after a tidy counts as a correction and weighs more."
+  },
+  {
+    "type": "checkbox",
+    "label": "Clear the memory now",
+    "property": "zen-tidy.clear_memory",
+    "defaultValue": false,
+    "description": "Tick to forget all remembered groups. The box unticks itself when done."
   }
 ]

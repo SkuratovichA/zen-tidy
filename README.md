@@ -1,8 +1,8 @@
 # Zen Tidy
 
-A **Tidy** button for [Zen Browser](https://zen-browser.app), opposite **Clear** on the line between pinned and unpinned tabs. One click sends the titles and addresses of your loose tabs to an LLM and sorts them into tab groups by subject: one group per Jira ticket, per GitHub pull request, per trip, per thing you are researching.
+A **Tidy** button for [Zen Browser](https://zen-browser.app), right next to **Clear** on the line between pinned and unpinned tabs. One click sends the titles and addresses of your loose tabs to an LLM and sorts them into tab groups by subject: one group per Jira ticket, per GitHub pull request, per trip, per thing you are researching.
 
-> Status: early. The grouping logic is covered by tests; the browser part has not been run on a real Zen yet.
+> Status: early. Checked on Zen 1.25.1b with a faked provider reply: the button, group creation, joining an existing group, the memory and the `.xpi` install all work. Not yet run against a real provider.
 
 ## What it does
 
@@ -38,15 +38,26 @@ Gmail                      (fits nowhere, stays loose)
 | Effort | `low` by default. |
 | How to tidy | Your own instructions, in your own words: "group by ticket", "keep everything about one client together". |
 | What to send | Title with site and path, title with site, or title only. Query strings and fragments are never sent. |
-| Remember past groupings | Keeps group names, their sites and a few example titles in `zen-tidy-memory.json` in your profile folder, and shows them to the model so it groups the same way next time. Delete the file to forget. |
+| Remember past groupings | Keeps the last 10 groups of each space, with up to 6 of their tabs, in `zen-tidy-memory.json` in your profile folder, and shows them to the model next time. If you rename a group or drag a tab into it after a tidy, the next tidy notices and treats that group as a correction that outweighs the rest. You can look at the memory and clear it in the settings. |
 
 ## Install
 
-Zen Tidy is a [Sine](https://github.com/CosmoCreeper/Sine) mod. It is privileged browser code, not a WebExtension: read the source before you install it.
+Zen Tidy is privileged browser code, not an ordinary WebExtension: it has full access to the browser. Read the source before you install it. There are two ways to load it, from the same code.
 
-1. Install Sine in Zen and allow JavaScript mods from unofficial sources.
-2. Add this repository in Sine.
-3. Restart Zen, open the mod's settings and paste your API key.
+### As an extension (.xpi)
+
+1. Run `pnpm build`; it writes `dist/zen-tidy.xpi`.
+2. In `about:config` set `xpinstall.signatures.required` to `false` and `extensions.experiments.enabled` to `true`. The first switch lets this profile install any unsigned extension, so only do it if you accept that.
+3. In `about:addons` choose "Install Add-on From File" and pick the `.xpi`.
+4. Open the extension's preferences and paste your API key.
+
+### As a Sine mod
+
+1. Install [Sine](https://github.com/CosmoCreeper/Sine) in Zen and allow JavaScript mods from unofficial sources.
+2. Add this repository in Sine and restart Zen.
+3. Open the mod's settings and paste your API key.
+
+Not tested yet.
 
 ## Development
 
@@ -54,7 +65,11 @@ Zen Tidy is a [Sine](https://github.com/CosmoCreeper/Sine) mod. It is privileged
 pnpm test
 ```
 
-`zen-tidy.uc.js` holds the pure logic (prompt, reply parsing, memory, provider requests) in its first half, loaded by the tests under Node, and the browser part in its second half.
+```bash
+pnpm build
+```
+
+`zen-tidy.uc.js` holds the pure logic (prompt, reply parsing, memory, provider requests) in its first half, loaded by the tests under Node, and the browser part in its second half. `extension/` wraps the same file as an extension with a settings page.
 
 ## License
 

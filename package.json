@@ -3,6 +3,7 @@
   "private": true,
   "license": "MIT",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "build": "sh scripts/build-xpi.sh"
   }
 }
