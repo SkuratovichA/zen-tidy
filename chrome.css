@@ -1,0 +1,31 @@
+/* The Tidy button lives in Zen's separator row and inherits the look of Clear
+   from `.pinned-tabs-container-separator toolbarbutton`. These rules only
+   mirror it to the other side of the line. */
+
+.pinned-tabs-container-separator .zen-tidy-button {
+  order: -1;
+  padding-inline: 0 var(--zen-space-8);
+  /* Clear draws the line through itself with a gradient that stops 4px short on the right; mirror it. */
+  background-position: 4px 50%;
+}
+
+.pinned-tabs-container-separator .zen-tidy-button[busy] {
+  pointer-events: none;
+
+  & .toolbarbutton-text {
+    opacity: 1 !important;
+    animation: zen-tidy-pulse 1s ease-in-out infinite;
+  }
+}
+
+@keyframes zen-tidy-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pinned-tabs-container-separator .zen-tidy-button[busy] .toolbarbutton-text {
+    animation: none;
+  }
+}
