@@ -16,7 +16,7 @@ Zen Tidy is privileged browser code with full access to the browser, so read the
 
 ### As a Sine mod
 
-Add this repository in [Sine](https://github.com/CosmoCreeper/Sine) and restart Zen.
+In [Sine](https://github.com/CosmoCreeper/Sine)'s settings enable "Enable installing JS from unofficial sources", add this repository and restart Zen.
 
 ## Development
 
