@@ -5,7 +5,8 @@ import type { MemoryExample } from "../src/core/domain.ts";
 import { rememberExamples } from "../src/core/memory.ts";
 import { extractJson, parsePlan } from "../src/core/plan.ts";
 import { DEFAULT_PROMPT, buildMessages, examplesForPrompt } from "../src/core/prompt.ts";
-import { buildRequest, extractReplyText, resolveProvider } from "../src/core/provider.ts";
+import { buildModelsRequest, buildRequest, checkConnection, describeAskFailure, describeSendProblem, extractModels, extractReplyText, listModels, resolveEndpoint, resolveProvider } from "../src/core/provider.ts";
+import type { HttpRequest, Send } from "../src/core/provider.ts";
 import { SETTINGS, acceptsValue, readSettings, specOf } from "../src/core/settings.ts";
 import { shareTab, shareableUrl } from "../src/core/share.ts";
 
@@ -190,7 +191,7 @@ test("buildRequest speaks Anthropic Messages to Claude and chat completions to e
   assert.ok(local.ok);
   const request = buildRequest(local.value, messages);
   assert.deepEqual(Object.keys(request.headers), ["content-type"]);
-  assert.ok(!("reasoning_effort" in request.body));
+  assert.ok(request.body && !("reasoning_effort" in request.body));
 });
 
 test("extractReplyText reads both reply formats and names an empty or refused one", () => {
@@ -232,6 +233,7 @@ test("tryCatch hands back a value or what was thrown, for plain and async work a
   assert.deepEqual(await tryCatch(() => Promise.reject(boom)), { ok: false, problem: boom });
   assert.equal(detailOf(boom), "boom");
   assert.equal(detailOf("plain"), "plain");
+  assert.equal(detailOf({ name: "TypeError", message: "from another global" }), "from another global");
 });
 
 test("extractJson takes the first span that parses and tells garbage from a cut-off reply", () => {
@@ -243,4 +245,54 @@ test("extractJson takes the first span that parses and tells garbage from a cut-
 test("tryCatch awaits a promise from another realm, which is not an instance of this Promise", async () => {
   const foreign = { then: (resolve: (value: number) => void) => resolve(3) };
   assert.deepEqual(await tryCatch(() => foreign), { ok: true, value: 3 });
+});
+
+test("buildModelsRequest asks each kind of provider for its models with the right signature and no body", () => {
+  const claude = resolveEndpoint({ ...blank, apiKey: "k" });
+  const openrouter = resolveEndpoint({ ...blank, provider: "openrouter", apiKey: "k" });
+  const local = resolveEndpoint({ ...blank, provider: "custom", baseUrl: "http://localhost:1/v1/" });
+  assert.ok(claude.ok && openrouter.ok && local.ok);
+  assert.deepEqual(buildModelsRequest(claude.value), {
+    url: "https://api.anthropic.com/v1/models?limit=1000",
+    headers: { "x-api-key": "k", "anthropic-version": "2026-10-21" },
+  });
+  assert.deepEqual(buildModelsRequest(openrouter.value), { url: "https://openrouter.ai/api/v1/models", headers: { authorization: "Bearer k" } });
+  assert.deepEqual(buildModelsRequest(local.value), { url: "http://localhost:1/v1/models", headers: {} });
+  assert.deepEqual(extractModels({ data: [{ id: "b" }, { id: "a" }, { name: "no id" }, "junk"] }), ["a", "b"]);
+  assert.deepEqual(extractModels("nonsense"), []);
+});
+
+test("describeSendProblem says what a status means and quotes what the provider said", () => {
+  const http = (status: number, detail: string) => describeSendProblem({ kind: "http", status, detail });
+  assert.equal(http(401, '{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}'), "The provider rejected the API key. (401: invalid x-api-key)");
+  assert.equal(http(402, '{"error":{"message":"Insufficient credits"}}'), "The provider account is out of credits. (402: Insufficient credits)");
+  assert.equal(http(404, '{"error":{"message":"model: nope"}}'), "The provider does not know this model or address. (404: model: nope)");
+  assert.equal(http(429, '{"error":"slow down"}'), "The provider is rate limiting you. Try again in a moment. (429: slow down)");
+  assert.equal(http(529, ""), "The provider is having trouble. Try again in a moment. (529)");
+  assert.equal(http(405, "<!doctype html><html>Not an API</html>"), "The provider does not know this model or address. (405)");
+  assert.equal(http(400, "plain words"), "The provider rejected the request. (400: plain words)");
+  assert.equal(describeSendProblem({ kind: "network", detail: "offline" }), "The provider could not be reached: offline");
+});
+
+test("checkConnection and listModels go through the same door as a tidy and name what stopped them", async () => {
+  const seen: HttpRequest[] = [];
+  const answering = (reply: unknown): Send => async request => {
+    seen.push(request);
+    return { ok: true, value: reply };
+  };
+  const settings = { ...blank, apiKey: "k" };
+  assert.deepEqual(await checkConnection(settings, answering({ content: [{ type: "text", text: "OK" }] })), { ok: true, value: "OK" });
+  assert.equal(seen[0]?.url, "https://api.anthropic.com/v1/messages");
+  assert.deepEqual(await listModels(settings, answering({ data: [{ id: "claude-haiku-5-5" }] })), { ok: true, value: ["claude-haiku-5-5"] });
+  assert.equal(seen[1]?.body, undefined);
+
+  const missing = await checkConnection(blank, answering({}));
+  assert.ok(!missing.ok);
+  assert.equal(describeAskFailure(missing.problem), "Paste your API key in Zen Tidy's settings.");
+  assert.equal(seen.length, 2, "nothing is sent without a key");
+  // A provider that needs no model to list its models: OpenAI with a key but no model chosen yet.
+  assert.equal((await listModels({ ...blank, provider: "openai", apiKey: "k" }, answering({ data: [] }))).ok, true);
+  const rejected = await listModels(settings, async () => ({ ok: false, problem: { kind: "http", status: 401, detail: "" } }));
+  assert.ok(!rejected.ok);
+  assert.equal(describeAskFailure(rejected.problem), "The provider rejected the API key. (401)");
 });

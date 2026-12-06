@@ -88,6 +88,9 @@ export class zenTidy extends ExtensionAPI {
           );
         },
 
+        checkConnection: (): Promise<string> => loadedWindow().gZenTidy.check(),
+        listModels: (): Promise<string> => loadedWindow().gZenTidy.models(),
+
         clearMemory: async (spaceId?: string): Promise<void> => {
           await loadedWindow().gZenTidy.clearMemory(spaceId || undefined);
         },

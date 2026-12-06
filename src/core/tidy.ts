@@ -1,10 +1,10 @@
-import { match } from "ts-pattern";
+import { P, match } from "ts-pattern";
 import { rememberExamples } from "./memory.ts";
 import { describePlanProblem, parsePlan } from "./plan.ts";
 import type { PlanProblem } from "./plan.ts";
 import { buildMessages, examplesForPrompt } from "./prompt.ts";
-import { buildRequest, describeReplyProblem, describeSettingsProblem, extractReplyText, resolveProvider } from "./provider.ts";
-import type { HttpRequest, ReplyProblem, SettingsProblem } from "./provider.ts";
+import { ask, describeAskFailure, resolveProvider } from "./provider.ts";
+import type { AskFailure, Send } from "./provider.ts";
 import { shareTab } from "./share.ts";
 import { detailOf, tryCatch } from "./domain.ts";
 import type { GroupSnapshot, Memory, Result, Settings, TabFacts, UrlMode } from "./domain.ts";
@@ -20,9 +20,7 @@ export interface LiveGroup {
   readonly tabs: readonly TabFacts[];
 }
 
-export type SendProblem =
-  | { readonly kind: "http"; readonly status: number; readonly detail: string }
-  | { readonly kind: "network"; readonly detail: string };
+export type { SendProblem } from "./provider.ts";
 
 /** Everything a tidy needs from the outside world. The browser implements it; the tests fake it. */
 export interface TidyPorts<Handle> {
@@ -38,16 +36,14 @@ export interface TidyPorts<Handle> {
   createGroup(name: string, tabs: readonly Handle[]): { readonly groupId: string; readonly moved: number } | null;
   readMemory(): Promise<Memory>;
   writeMemory(memory: Memory): Promise<void>;
-  send(request: HttpRequest): Promise<Result<unknown, SendProblem>>;
+  send: Send;
   /** Called with the tabs that are about to be sent, and again with none when the tidy ends. */
   sorting(tabs: readonly Handle[]): void;
   now(): number;
 }
 
 export type TidyFailure =
-  | { readonly kind: "settings"; readonly problem: SettingsProblem }
-  | { readonly kind: "send"; readonly problem: SendProblem }
-  | { readonly kind: "reply"; readonly problem: ReplyProblem }
+  | AskFailure
   | { readonly kind: "plan"; readonly problem: PlanProblem }
   | { readonly kind: "unexpected"; readonly detail: string };
 
@@ -58,10 +54,7 @@ export type TidyOutcome =
 
 export const describeFailure = (failure: TidyFailure): string =>
   match(failure)
-    .with({ kind: "settings" }, ({ problem }) => describeSettingsProblem(problem))
-    .with({ kind: "send", problem: { kind: "http" } }, ({ problem }) => `The provider answered ${problem.status}: ${problem.detail}`)
-    .with({ kind: "send", problem: { kind: "network" } }, ({ problem }) => `The provider could not be reached: ${problem.detail}`)
-    .with({ kind: "reply" }, ({ problem }) => describeReplyProblem(problem))
+    .with({ kind: P.union("settings", "send", "reply") }, describeAskFailure)
     .with({ kind: "plan" }, ({ problem }) => describePlanProblem(problem))
     .with({ kind: "unexpected" }, ({ detail }) => `Something went wrong: ${detail}`)
     .exhaustive();
@@ -94,20 +87,17 @@ export async function tidy<Handle>(ports: TidyPorts<Handle>): Promise<TidyOutcom
   ports.sorting(tabs.map(tab => tab.handle));
   const outcome = await tryCatch(async (): Promise<TidyOutcome> => {
     const existingGroupNames = groups.map(group => group.name).filter(Boolean);
-    const sent = await ports.send(
-      buildRequest(
-        provider.value,
-        buildMessages({
-          prompt: settings.prompt,
-          tabs: tabs.map(tab => shareTab(tab, settings.urlMode)),
-          existingGroups: existingGroupNames,
-          pastGroups: examplesForPrompt(observed),
-        }),
-      ),
+    const reply = await ask(
+      settings,
+      buildMessages({
+        prompt: settings.prompt,
+        tabs: tabs.map(tab => shareTab(tab, settings.urlMode)),
+        existingGroups: existingGroupNames,
+        pastGroups: examplesForPrompt(observed),
+      }),
+      ports.send,
     );
-    if (!sent.ok) return failed({ kind: "send", problem: sent.problem });
-    const reply = extractReplyText(provider.value.wire, sent.value);
-    if (!reply.ok) return failed({ kind: "reply", problem: reply.problem });
+    if (!reply.ok) return failed(reply.problem);
     const plan = parsePlan(reply.value, { tabCount: tabs.length, existingGroupNames });
     if (!plan.ok) return failed({ kind: "plan", problem: plan.problem });
 

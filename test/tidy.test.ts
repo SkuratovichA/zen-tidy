@@ -112,7 +112,7 @@ test("tidy names every way it can fail, touches no tab, and always unmarks the t
   const loose = [tab("a"), tab("b")];
   const cases: [Partial<World>, string][] = [
     [{ settings: { ...SETTINGS, apiKey: "" } }, "Paste your API key in Zen Tidy's settings."],
-    [{ reply: () => fail({ kind: "http", status: 401, detail: "bad key" }) }, "The provider answered 401: bad key"],
+    [{ reply: () => fail({ kind: "http", status: 401, detail: "bad key" }) }, "The provider rejected the API key. (401: bad key)"],
     [{ reply: () => fail({ kind: "network", detail: "offline" }) }, "The provider could not be reached: offline"],
     [{ reply: () => ok({ stop_reason: "refusal", content: [] }) }, "The model declined the request."],
     [{ reply: () => ok({ content: [{ type: "text", text: "no idea" }] }) }, "The model's reply holds no JSON."],

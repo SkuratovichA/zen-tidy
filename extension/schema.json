@@ -14,6 +14,8 @@
         ]
       },
       { "name": "getMemory", "type": "function", "async": true, "parameters": [] },
+      { "name": "checkConnection", "type": "function", "async": true, "parameters": [] },
+      { "name": "listModels", "type": "function", "async": true, "parameters": [] },
       {
         "name": "clearMemory",
         "type": "function",

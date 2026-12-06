@@ -22,7 +22,7 @@
     }
   }
   var isPromiseLike = (value) => typeof value === "object" && value !== null && "then" in value && typeof value.then === "function";
-  var detailOf = (thrown) => thrown instanceof Error ? thrown.message : String(thrown);
+  var detailOf = (thrown) => isRecord(thrown) && typeof thrown.message === "string" ? thrown.message : String(thrown);
   var isOneOf = (options, value) => typeof value === "string" && options.includes(value);
   var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -54,6 +54,7 @@
       key: "model",
       pref: "zen-tidy.model",
       kind: "text",
+      suggest: "models",
       label: "Model",
       default: "",
       placeholder: "claude-haiku-5-5",
@@ -146,34 +147,57 @@
       if (!r(s2)) return false;
       if (Array.isArray(n2)) {
         if (!Array.isArray(s2)) return false;
-        let t2 = [], r2 = [], u = [];
+        let t2 = [], r2 = [], u2 = [];
         for (const o2 of n2.keys()) {
           const s3 = n2[o2];
-          i(s3) && s3[e] ? u.push(s3) : u.length ? r2.push(s3) : t2.push(s3);
+          i(s3) && s3[e] ? u2.push(s3) : u2.length ? r2.push(s3) : t2.push(s3);
         }
-        if (u.length) {
-          if (u.length > 1) throw new Error("Pattern error: Using `...P.array(...)` several times in a single pattern is not allowed.");
+        if (u2.length) {
+          if (u2.length > 1) throw new Error("Pattern error: Using `...P.array(...)` several times in a single pattern is not allowed.");
           if (s2.length < t2.length + r2.length) return false;
           const e2 = s2.slice(0, t2.length), n3 = 0 === r2.length ? [] : s2.slice(-r2.length), i2 = s2.slice(t2.length, 0 === r2.length ? Infinity : -r2.length);
-          return t2.every((t3, n4) => o(t3, e2[n4], c2)) && r2.every((t3, e3) => o(t3, n3[e3], c2)) && (0 === u.length || o(u[0], i2, c2));
+          return t2.every((t3, n4) => o(t3, e2[n4], c2)) && r2.every((t3, e3) => o(t3, n3[e3], c2)) && (0 === u2.length || o(u2[0], i2, c2));
         }
         return n2.length === s2.length && n2.every((t3, e2) => o(t3, s2[e2], c2));
       }
       return Reflect.ownKeys(n2).every((e2) => {
         const r2 = n2[e2];
-        return (e2 in s2 || i(u = r2) && "optional" === u[t]().matcherType) && o(r2, s2[e2], c2);
-        var u;
+        return (e2 in s2 || i(u2 = r2) && "optional" === u2[t]().matcherType) && o(r2, s2[e2], c2);
+        var u2;
       });
     }
     return Object.is(s2, n2);
   };
   var s = (e2) => {
-    var n2, o2, u;
-    return r(e2) ? i(e2) ? null != (n2 = null == (o2 = (u = e2[t]()).getSelectionKeys) ? void 0 : o2.call(u)) ? n2 : [] : Array.isArray(e2) ? c(e2, s) : c(Object.values(e2), s) : [];
+    var n2, o2, u2;
+    return r(e2) ? i(e2) ? null != (n2 = null == (o2 = (u2 = e2[t]()).getSelectionKeys) ? void 0 : o2.call(u2)) ? n2 : [] : Array.isArray(e2) ? c(e2, s) : c(Object.values(e2), s) : [];
   };
   var c = (t2, e2) => t2.reduce((t3, n2) => t3.concat(e2(n2)), []);
+  function u(...t2) {
+    if (1 === t2.length) {
+      const [e2] = t2;
+      return (t3) => o(e2, t3, () => {
+      });
+    }
+    if (2 === t2.length) {
+      const [e2, n2] = t2;
+      return o(e2, n2, () => {
+      });
+    }
+    throw new Error(`isMatching wasn't given the right number of arguments: expected 1 or 2, received ${t2.length}.`);
+  }
   function a(t2) {
     return Object.assign(t2, { optional: () => h(t2), and: (e2) => d(t2, e2), or: (e2) => y(t2, e2), select: (e2) => void 0 === e2 ? v(t2) : v(e2, t2) });
+  }
+  function l(t2) {
+    return Object.assign(((t3) => Object.assign(t3, { [Symbol.iterator]() {
+      let n2 = 0;
+      const r2 = [{ value: Object.assign(t3, { [e]: true }), done: false }, { done: true, value: void 0 }];
+      return { next: () => {
+        var t4;
+        return null != (t4 = r2[n2++]) ? t4 : r2.at(-1);
+      } };
+    } }))(t2), { optional: () => l(h(t2)), select: (e2) => l(void 0 === e2 ? v(t2) : v(e2, t2)) });
   }
   function h(e2) {
     return a({ [t]: () => ({ match: (t2) => {
@@ -184,6 +208,19 @@
       return void 0 === t2 ? (s(e2).forEach((t3) => r2(t3, void 0)), { matched: true, selections: n2 }) : { matched: o(e2, t2, r2), selections: n2 };
     }, getSelectionKeys: () => s(e2), matcherType: "optional" }) });
   }
+  var f = (t2, e2) => {
+    for (const n2 of t2) if (!e2(n2)) return false;
+    return true;
+  };
+  var g = (t2, e2) => {
+    for (const [n2, r2] of t2.entries()) if (!e2(r2, n2)) return false;
+    return true;
+  };
+  var m = (t2, e2) => {
+    const n2 = Reflect.ownKeys(t2);
+    for (const r2 of n2) if (!e2(r2, t2[r2])) return false;
+    return true;
+  };
   function d(...e2) {
     return a({ [t]: () => ({ match: (t2) => {
       let n2 = {};
@@ -228,6 +265,7 @@
   }
   var K = a(p(b));
   var O = a(p(b));
+  var E = K;
   var x = (t2) => Object.assign(a(t2), { startsWith: (e2) => {
     return x(d(t2, (n2 = e2, p((t3) => S(t3) && t3.startsWith(n2)))));
     var n2;
@@ -258,6 +296,72 @@
   var $ = a(p(function(t2) {
     return null != t2;
   }));
+  var z = { __proto__: null, matcher: t, optional: h, array: function(...e2) {
+    return l({ [t]: () => ({ match: (t2) => {
+      if (!Array.isArray(t2)) return { matched: false };
+      if (0 === e2.length) return { matched: true };
+      const n2 = e2[0];
+      let r2 = {};
+      if (0 === t2.length) return s(n2).forEach((t3) => {
+        r2[t3] = [];
+      }), { matched: true, selections: r2 };
+      const i2 = (t3, e3) => {
+        r2[t3] = (r2[t3] || []).concat([e3]);
+      };
+      return { matched: t2.every((t3) => o(n2, t3, i2)), selections: r2 };
+    }, getSelectionKeys: () => 0 === e2.length ? [] : s(e2[0]) }) });
+  }, set: function(...e2) {
+    return a({ [t]: () => ({ match: (t2) => {
+      if (!(t2 instanceof Set)) return { matched: false };
+      let n2 = {};
+      if (0 === t2.size) return { matched: true, selections: n2 };
+      if (0 === e2.length) return { matched: true };
+      const r2 = (t3, e3) => {
+        n2[t3] = (n2[t3] || []).concat([e3]);
+      }, i2 = e2[0];
+      return { matched: f(t2, (t3) => o(i2, t3, r2)), selections: n2 };
+    }, getSelectionKeys: () => 0 === e2.length ? [] : s(e2[0]) }) });
+  }, map: function(...e2) {
+    return a({ [t]: () => ({ match: (t2) => {
+      if (!(t2 instanceof Map)) return { matched: false };
+      let n2 = {};
+      if (0 === t2.size) return { matched: true, selections: n2 };
+      const r2 = (t3, e3) => {
+        n2[t3] = (n2[t3] || []).concat([e3]);
+      };
+      if (0 === e2.length) return { matched: true };
+      var i2;
+      if (1 === e2.length) throw new Error(`\`P.map\` wasn't given enough arguments. Expected (key, value), received ${null == (i2 = e2[0]) ? void 0 : i2.toString()}`);
+      const [s2, c2] = e2;
+      return { matched: g(t2, (t3, e3) => {
+        const n3 = o(s2, e3, r2), i3 = o(c2, t3, r2);
+        return n3 && i3;
+      }), selections: n2 };
+    }, getSelectionKeys: () => 0 === e2.length ? [] : [...s(e2[0]), ...s(e2[1])] }) });
+  }, record: function(...e2) {
+    return a({ [t]: () => ({ match: (t2) => {
+      if (null === t2 || "object" != typeof t2 || Array.isArray(t2)) return { matched: false };
+      var n2;
+      if (0 === e2.length) throw new Error(`\`P.record\` wasn't given enough arguments. Expected (value) or (key, value), received ${null == (n2 = e2[0]) ? void 0 : n2.toString()}`);
+      let r2 = {};
+      const i2 = (t3, e3) => {
+        r2[t3] = (r2[t3] || []).concat([e3]);
+      }, [s2, c2] = 1 === e2.length ? [A, e2[0]] : e2;
+      return { matched: m(t2, (t3, e3) => {
+        const n3 = "string" != typeof t3 || Number.isNaN(Number(t3)) ? null : Number(t3), r3 = null !== n3 && o(s2, n3, i2), u2 = o(s2, t3, i2), a2 = o(c2, e3, i2);
+        return (u2 || r3) && a2;
+      }), selections: r2 };
+    }, getSelectionKeys: () => 0 === e2.length ? [] : [...s(e2[0]), ...s(e2[1])] }) });
+  }, intersection: d, union: y, not: function(e2) {
+    return a({ [t]: () => ({ match: (t2) => ({ matched: !o(e2, t2, () => {
+    }) }), getSelectionKeys: () => [], matcherType: "not" }) });
+  }, when: p, select: v, any: K, unknown: O, _: E, string: A, number: P, bigint: T, boolean: B, symbol: _, nullish: W, nonNullable: $, instanceOf: function(t2) {
+    return a(p(/* @__PURE__ */ (function(t3) {
+      return (e2) => e2 instanceof t3;
+    })(t2)));
+  }, shape: function(t2) {
+    return a(p(u(t2)));
+  } };
   var I = class extends Error {
     constructor(t2) {
       let e2;
@@ -283,9 +387,9 @@
       let i2;
       3 === t2.length && "function" == typeof t2[1] ? i2 = t2[1] : t2.length > 2 && r2.push(...t2.slice(1, t2.length - 1));
       let s2 = false, c2 = {};
-      const u = (t3, e3) => {
+      const u2 = (t3, e3) => {
         s2 = true, c2[t3] = e3;
-      }, a2 = !r2.some((t3) => o(t3, this.input, u)) || i2 && !Boolean(i2(this.input)) ? L : { matched: true, value: e2(s2 ? n in c2 ? c2[n] : c2 : this.input, this.input) };
+      }, a2 = !r2.some((t3) => o(t3, this.input, u2)) || i2 && !Boolean(i2(this.input)) ? L : { matched: true, value: e2(s2 ? n in c2 ? c2[n] : c2 : this.input, this.input) };
       return new _R(this.input, a2);
     }
     when(t2, e2) {
@@ -311,6 +415,101 @@
   };
   function F(t2) {
     throw new I(t2);
+  }
+
+  // src/core/provider.ts
+  var PROVIDERS = {
+    claude: { wire: "anthropic", baseUrl: "https://api.anthropic.com/v1", model: "claude-haiku-5-5", needsKey: true },
+    openrouter: { wire: "openai", baseUrl: "https://openrouter.ai/api/v1", model: "anthropic/claude-haiku-5.5", needsKey: true },
+    openai: { wire: "openai", baseUrl: "https://api.openai.com/v1", model: "", needsKey: true },
+    custom: { wire: "openai", baseUrl: "", model: "", needsKey: false }
+  };
+  var describeSettingsProblem = (problem) => M(problem).with("missing-address", () => "Set the API address in Zen Tidy's settings.").with("missing-model", () => "Set the model in Zen Tidy's settings.").with("missing-key", () => "Paste your API key in Zen Tidy's settings.").exhaustive();
+  function resolveEndpoint(settings) {
+    const preset = PROVIDERS[settings.provider];
+    const baseUrl = (settings.baseUrl.trim() || preset.baseUrl).replace(/\/+$/, "");
+    const apiKey = settings.apiKey.trim();
+    if (!baseUrl) return fail("missing-address");
+    if (!apiKey && preset.needsKey) return fail("missing-key");
+    return ok({ wire: preset.wire, baseUrl, apiKey });
+  }
+  function resolveProvider(settings) {
+    const endpoint = resolveEndpoint(settings);
+    if (!endpoint.ok) return endpoint;
+    const model = settings.model.trim() || PROVIDERS[settings.provider].model;
+    if (!model) return fail("missing-model");
+    return ok({ ...endpoint.value, model, effort: settings.effort });
+  }
+  var signature = ({ wire, apiKey }) => M(wire).with("anthropic", () => ({ "x-api-key": apiKey, "anthropic-version": "2026-10-21" })).with("openai", () => apiKey ? { authorization: `Bearer ${apiKey}` } : {}).exhaustive();
+  var buildModelsRequest = (endpoint) => ({
+    url: `${endpoint.baseUrl}/models${endpoint.wire === "anthropic" ? "?limit=1000" : ""}`,
+    headers: signature(endpoint)
+  });
+  var extractModels = (json) => (isRecord(json) && Array.isArray(json.data) ? json.data : []).flatMap((model) => isRecord(model) && typeof model.id === "string" ? [model.id] : []).toSorted();
+  function buildRequest(provider, { system, user }) {
+    return M(provider.wire).with("anthropic", () => ({
+      url: `${provider.baseUrl}/messages`,
+      headers: { "content-type": "application/json", ...signature(provider) },
+      body: {
+        model: provider.model,
+        max_tokens: 4096,
+        system,
+        messages: [{ role: "user", content: user }],
+        ...provider.effort ? { output_config: { effort: provider.effort } } : {}
+      }
+    })).with("openai", () => ({
+      url: `${provider.baseUrl}/chat/completions`,
+      headers: { "content-type": "application/json", ...signature(provider) },
+      body: {
+        model: provider.model,
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: user }
+        ],
+        ...provider.effort ? { reasoning_effort: provider.effort } : {}
+      }
+    })).exhaustive();
+  }
+  var describeReplyProblem = (problem) => M(problem).with("refused", () => "The model declined the request.").with("empty", () => "The model returned no text.").exhaustive();
+  var anthropicText = (json) => (Array.isArray(json.content) ? json.content : []).map((block) => isRecord(block) && block.type === "text" && typeof block.text === "string" ? block.text : "").join("");
+  var openaiText = (json) => {
+    const first = Array.isArray(json.choices) ? json.choices[0] : void 0;
+    const message = isRecord(first) ? first.message : void 0;
+    return isRecord(message) && typeof message.content === "string" ? message.content : "";
+  };
+  function extractReplyText(wire, json) {
+    if (!isRecord(json)) return fail("empty");
+    if (wire === "anthropic" && json.stop_reason === "refusal") return fail("refused");
+    const text = M(wire).with("anthropic", () => anthropicText(json)).with("openai", () => openaiText(json)).exhaustive();
+    return text ? ok(text) : fail("empty");
+  }
+  var providerMessage = (detail) => {
+    const parsed = tryCatch(() => JSON.parse(detail));
+    const error = parsed.ok && isRecord(parsed.value) ? parsed.value.error : void 0;
+    if (typeof error === "string") return error;
+    if (isRecord(error) && typeof error.message === "string") return error.message;
+    return detail.trimStart().startsWith("<") ? "" : detail.trim().slice(0, 200);
+  };
+  var meaningOf = (status) => M(status).with(401, 403, () => "The provider rejected the API key.").with(402, () => "The provider account is out of credits.").with(404, 405, () => "The provider does not know this model or address.").with(408, 429, () => "The provider is rate limiting you. Try again in a moment.").when((code) => code >= 500, () => "The provider is having trouble. Try again in a moment.").otherwise(() => "The provider rejected the request.");
+  var describeSendProblem = (problem) => M(problem).with({ kind: "http" }, ({ status, detail }) => {
+    const said = providerMessage(detail);
+    return `${meaningOf(status)} (${status}${said ? `: ${said}` : ""})`;
+  }).with({ kind: "network" }, ({ detail }) => `The provider could not be reached: ${detail}`).exhaustive();
+  var describeAskFailure = (failure) => M(failure).with({ kind: "settings" }, ({ problem }) => describeSettingsProblem(problem)).with({ kind: "send" }, ({ problem }) => describeSendProblem(problem)).with({ kind: "reply" }, ({ problem }) => describeReplyProblem(problem)).exhaustive();
+  async function ask(settings, messages, send) {
+    const provider = resolveProvider(settings);
+    if (!provider.ok) return fail({ kind: "settings", problem: provider.problem });
+    const sent = await send(buildRequest(provider.value, messages));
+    if (!sent.ok) return fail({ kind: "send", problem: sent.problem });
+    const reply = extractReplyText(provider.value.wire, sent.value);
+    return reply.ok ? reply : fail({ kind: "reply", problem: reply.problem });
+  }
+  var checkConnection = (settings, send) => ask(settings, { system: "Reply with the single word OK.", user: "ping" }, send);
+  async function listModels(settings, send) {
+    const endpoint = resolveEndpoint(settings);
+    if (!endpoint.ok) return fail({ kind: "settings", problem: endpoint.problem });
+    const sent = await send(buildModelsRequest(endpoint.value));
+    return sent.ok ? ok(extractModels(sent.value)) : fail({ kind: "send", problem: sent.problem });
   }
 
   // src/core/memory.ts
@@ -419,69 +618,6 @@ ${tab.url ?? ""}`;
     return { system, user };
   }
 
-  // src/core/provider.ts
-  var PROVIDERS = {
-    claude: { wire: "anthropic", baseUrl: "https://api.anthropic.com/v1", model: "claude-haiku-5-5", needsKey: true },
-    openrouter: { wire: "openai", baseUrl: "https://openrouter.ai/api/v1", model: "anthropic/claude-haiku-5.5", needsKey: true },
-    openai: { wire: "openai", baseUrl: "https://api.openai.com/v1", model: "", needsKey: true },
-    custom: { wire: "openai", baseUrl: "", model: "", needsKey: false }
-  };
-  var describeSettingsProblem = (problem) => M(problem).with("missing-address", () => "Set the API address in Zen Tidy's settings.").with("missing-model", () => "Set the model in Zen Tidy's settings.").with("missing-key", () => "Paste your API key in Zen Tidy's settings.").exhaustive();
-  function resolveProvider(settings) {
-    const preset = PROVIDERS[settings.provider];
-    const baseUrl = (settings.baseUrl.trim() || preset.baseUrl).replace(/\/+$/, "");
-    const model = settings.model.trim() || preset.model;
-    const apiKey = settings.apiKey.trim();
-    if (!baseUrl) return fail("missing-address");
-    if (!model) return fail("missing-model");
-    if (!apiKey && preset.needsKey) return fail("missing-key");
-    return ok({ wire: preset.wire, baseUrl, model, apiKey, effort: settings.effort });
-  }
-  function buildRequest(provider, { system, user }) {
-    return M(provider.wire).with("anthropic", () => ({
-      url: `${provider.baseUrl}/messages`,
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": provider.apiKey,
-        "anthropic-version": "2026-10-21"
-      },
-      body: {
-        model: provider.model,
-        max_tokens: 4096,
-        system,
-        messages: [{ role: "user", content: user }],
-        ...provider.effort ? { output_config: { effort: provider.effort } } : {}
-      }
-    })).with("openai", () => ({
-      url: `${provider.baseUrl}/chat/completions`,
-      headers: {
-        "content-type": "application/json",
-        ...provider.apiKey ? { authorization: `Bearer ${provider.apiKey}` } : {}
-      },
-      body: {
-        model: provider.model,
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: user }
-        ],
-        ...provider.effort ? { reasoning_effort: provider.effort } : {}
-      }
-    })).exhaustive();
-  }
-  var describeReplyProblem = (problem) => M(problem).with("refused", () => "The model declined the request.").with("empty", () => "The model returned no text.").exhaustive();
-  var anthropicText = (json) => (Array.isArray(json.content) ? json.content : []).map((block) => isRecord(block) && block.type === "text" && typeof block.text === "string" ? block.text : "").join("");
-  var openaiText = (json) => {
-    const first = Array.isArray(json.choices) ? json.choices[0] : void 0;
-    const message = isRecord(first) ? first.message : void 0;
-    return isRecord(message) && typeof message.content === "string" ? message.content : "";
-  };
-  function extractReplyText(wire, json) {
-    if (!isRecord(json)) return fail("empty");
-    if (wire === "anthropic" && json.stop_reason === "refusal") return fail("refused");
-    const text = M(wire).with("anthropic", () => anthropicText(json)).with("openai", () => openaiText(json)).exhaustive();
-    return text ? ok(text) : fail("empty");
-  }
-
   // src/core/share.ts
   function hostOf(url) {
     return URL.canParse(url) ? new URL(url).host.replace(/^www\./, "") : "";
@@ -500,7 +636,7 @@ ${tab.url ?? ""}`;
   }
 
   // src/core/tidy.ts
-  var describeFailure = (failure) => M(failure).with({ kind: "settings" }, ({ problem }) => describeSettingsProblem(problem)).with({ kind: "send", problem: { kind: "http" } }, ({ problem }) => `The provider answered ${problem.status}: ${problem.detail}`).with({ kind: "send", problem: { kind: "network" } }, ({ problem }) => `The provider could not be reached: ${problem.detail}`).with({ kind: "reply" }, ({ problem }) => describeReplyProblem(problem)).with({ kind: "plan" }, ({ problem }) => describePlanProblem(problem)).with({ kind: "unexpected" }, ({ detail }) => `Something went wrong: ${detail}`).exhaustive();
+  var describeFailure = (failure) => M(failure).with({ kind: z.union("settings", "send", "reply") }, describeAskFailure).with({ kind: "plan" }, ({ problem }) => describePlanProblem(problem)).with({ kind: "unexpected" }, ({ detail }) => `Something went wrong: ${detail}`).exhaustive();
   var failed = (failure) => ({ kind: "failed", failure });
   var snapshot = (group, urlMode) => ({
     groupId: group.groupId,
@@ -520,20 +656,17 @@ ${tab.url ?? ""}`;
     ports.sorting(tabs.map((tab) => tab.handle));
     const outcome = await tryCatch(async () => {
       const existingGroupNames = groups.map((group) => group.name).filter(Boolean);
-      const sent = await ports.send(
-        buildRequest(
-          provider.value,
-          buildMessages({
-            prompt: settings.prompt,
-            tabs: tabs.map((tab) => shareTab(tab, settings.urlMode)),
-            existingGroups: existingGroupNames,
-            pastGroups: examplesForPrompt(observed)
-          })
-        )
+      const reply = await ask(
+        settings,
+        buildMessages({
+          prompt: settings.prompt,
+          tabs: tabs.map((tab) => shareTab(tab, settings.urlMode)),
+          existingGroups: existingGroupNames,
+          pastGroups: examplesForPrompt(observed)
+        }),
+        ports.send
       );
-      if (!sent.ok) return failed({ kind: "send", problem: sent.problem });
-      const reply = extractReplyText(provider.value.wire, sent.value);
-      if (!reply.ok) return failed({ kind: "reply", problem: reply.problem });
+      if (!reply.ok) return failed(reply.problem);
       const plan = parsePlan(reply.value, { tabCount: tabs.length, existingGroupNames });
       if (!plan.ok) return failed({ kind: "plan", problem: plan.problem });
       const touched = /* @__PURE__ */ new Map();
@@ -613,7 +746,12 @@ ${tab.url ?? ""}`;
     async send({ url, headers, body }) {
       const unreachable = (thrown) => fail({ kind: "network", detail: detailOf(thrown) });
       const response = await tryCatch(
-        () => fetch(url, { method: "POST", headers, body: JSON.stringify(body), credentials: "omit", signal: AbortSignal.timeout(6e4) })
+        () => fetch(url, {
+          headers,
+          credentials: "omit",
+          signal: AbortSignal.timeout(6e4),
+          ...body ? { method: "POST", body: JSON.stringify(body) } : {}
+        })
       );
       if (!response.ok) return unreachable(response.problem);
       const text = await tryCatch(() => response.value.text());
@@ -734,6 +872,7 @@ ${ROW_SELECTOR}:has(.${BUTTON_CLASS}[state="running"]) toolbarseparator {
 
   // src/browser/main.ts
   var STYLE_ID = "zen-tidy-style";
+  var report = (result) => result.ok ? result : { ok: false, problem: describeAskFailure(result.problem) };
   function start() {
     const run = () => tidy(zenPorts);
     const buttons2 = createButtons(run);
@@ -761,6 +900,9 @@ ${ROW_SELECTOR}:has(.${BUTTON_CLASS}[state="running"]) toolbarseparator {
     Services.prefs.addObserver(CLEAR_MEMORY_PREF, clearObserver);
     window.gZenTidy = {
       tidy: run,
+      // Both answer with JSON text: the settings page lives in another compartment.
+      check: async () => JSON.stringify(report(await checkConnection(readSettings(prefs), zenPorts.send))),
+      models: async () => JSON.stringify(report(await listModels(readSettings(prefs), zenPorts.send))),
       readMemory,
       clearMemory,
       /** Removes everything the mod added to this window. */

@@ -39,7 +39,8 @@ Gmail                      (fits nowhere, stays loose)
 |---|---|
 | Provider | Claude (default), OpenRouter, OpenAI, or any OpenAI-compatible API such as a local Ollama. |
 | API key | Your own key. Stored in your browser profile's settings, sent only to the provider you chose. This repository contains no key. |
-| Model | Empty means `claude-haiku-5-5` with Claude and `anthropic/claude-haiku-5.5` with OpenRouter. |
+| Model | The settings page asks the provider for its models, offers them as you type, and warns when the name you entered is not among them. Empty means `claude-haiku-5-5` with Claude and `anthropic/claude-haiku-5.5` with OpenRouter. |
+| Test connection | Sends one tiny real request with the settings as they are and says what came back: it works, the key was rejected, the model is unknown, the account is out of credits, the address does not answer. |
 | Effort | `low` by default. |
 | How to tidy | Your own instructions, in your own words: "group by ticket", "keep everything about one client together". |
 | What to send | Title with site and path, title with site, or title only. Query strings and fragments are never sent. |

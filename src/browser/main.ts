@@ -1,4 +1,7 @@
-import { CLEAR_MEMORY_PREF } from "../core/settings.ts";
+import { CLEAR_MEMORY_PREF, readSettings } from "../core/settings.ts";
+import { checkConnection, describeAskFailure, listModels } from "../core/provider.ts";
+import type { AskFailure } from "../core/provider.ts";
+import type { Result } from "../core/domain.ts";
 import { tidy } from "../core/tidy.ts";
 import { createButtons } from "./button.ts";
 import { CSS } from "./styles.ts";
@@ -8,6 +11,10 @@ import { clearMemory, prefs, readMemory, zenPorts } from "./zen.ts";
 // either by Sine or by the extension's privileged half.
 
 const STYLE_ID = "zen-tidy-style";
+
+/** A result as the settings page shows it: the value, or the failure already put into words. */
+const report = <Value>(result: Result<Value, AskFailure>): Result<Value, string> =>
+  result.ok ? result : { ok: false, problem: describeAskFailure(result.problem) };
 
 function start(): void {
   const run = () => tidy(zenPorts);
@@ -41,6 +48,9 @@ function start(): void {
 
   window.gZenTidy = {
     tidy: run,
+    // Both answer with JSON text: the settings page lives in another compartment.
+    check: async () => JSON.stringify(report(await checkConnection(readSettings(prefs), zenPorts.send))),
+    models: async () => JSON.stringify(report(await listModels(readSettings(prefs), zenPorts.send))),
     readMemory,
     clearMemory,
     /** Removes everything the mod added to this window. */

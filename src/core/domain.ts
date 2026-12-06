@@ -87,7 +87,9 @@ const isPromiseLike = (value: unknown): value is PromiseLike<unknown> =>
   typeof value === "object" && value !== null && "then" in value && typeof value.then === "function";
 
 /** What a thrown value says, for a message shown to the user. */
-export const detailOf = (thrown: unknown): string => (thrown instanceof Error ? thrown.message : String(thrown));
+// Not `instanceof Error`: an error thrown by the browser's own code belongs to another global.
+export const detailOf = (thrown: unknown): string =>
+  isRecord(thrown) && typeof thrown.message === "string" ? thrown.message : String(thrown);
 
 /** True when `value` is one of the listed literals. */
 export const isOneOf = <const Options extends readonly string[]>(

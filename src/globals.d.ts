@@ -67,6 +67,8 @@ declare const PathUtils: {
 
 interface ZenTidyHandle {
   tidy(): Promise<unknown>;
+  check(): Promise<string>;
+  models(): Promise<string>;
   stop(): void;
   readMemory(): Promise<unknown>;
   clearMemory(spaceId?: string): Promise<void>;
@@ -115,6 +117,8 @@ declare const browser: {
     getSettings(): Promise<Record<string, string | boolean>>;
     setSetting(key: string, value: string | boolean): Promise<void>;
     getMemory(): Promise<string>;
+    checkConnection(): Promise<string>;
+    listModels(): Promise<string>;
     clearMemory(spaceId?: string): Promise<void>;
   };
 };

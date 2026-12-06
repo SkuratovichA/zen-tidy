@@ -21,6 +21,8 @@ export type TextSpec = Described & {
   readonly kind: "text" | "secret" | "longtext";
   readonly default: string;
   readonly placeholder?: string;
+  /** The settings page offers the provider's own model names for this field and warns about one it does not know. */
+  readonly suggest?: "models";
 };
 export type ChoiceSpec = Described & { readonly kind: "choice"; readonly default: string; readonly options: readonly Choice[] };
 export type ToggleSpec = Described & { readonly kind: "toggle"; readonly default: boolean };
@@ -53,6 +55,7 @@ export const SETTINGS = [
     key: "model",
     pref: "zen-tidy.model",
     kind: "text",
+    suggest: "models",
     label: "Model",
     default: "",
     placeholder: "claude-haiku-5-5",
@@ -113,6 +116,9 @@ export const SETTINGS = [
       "Remembers the last 10 groups of each space, with a few of their tabs, in zen-tidy-memory.json in your profile folder, and shows them to the model next time. A group you renamed or dragged a tab into after a tidy counts as a correction and weighs more.",
   },
 ] as const satisfies readonly SettingSpec[];
+
+/** The last setting that decides which model is asked; the settings page puts its connection test right after it. */
+export const CONNECTION_ENDS_AT: SettingKey = "baseUrl";
 
 /** The preference that makes the mod forget everything; a checkbox in Sine's settings, which can only flip preferences. */
 export const CLEAR_MEMORY_PREF = "zen-tidy.clear_memory";

@@ -96,7 +96,12 @@ export const zenPorts: TidyPorts<ZenTab> = {
   async send({ url, headers, body }) {
     const unreachable = (thrown: unknown) => fail({ kind: "network" as const, detail: detailOf(thrown) });
     const response = await tryCatch(() =>
-      fetch(url, { method: "POST", headers, body: JSON.stringify(body), credentials: "omit", signal: AbortSignal.timeout(60_000) }),
+      fetch(url, {
+        headers,
+        credentials: "omit",
+        signal: AbortSignal.timeout(60_000),
+        ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+      }),
     );
     if (!response.ok) return unreachable(response.problem);
     const text = await tryCatch(() => response.value.text());
