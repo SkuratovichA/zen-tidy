@@ -3,514 +3,793 @@
 // @description    A Tidy button next to Clear: an LLM sorts the loose tabs of the space into tab groups.
 // @include        chrome://browser/content/browser.xhtml
 // ==/UserScript==
+// Generated from src/ by "pnpm build". Do not edit.
+"use strict";
+(() => {
+  // src/core/domain.ts
+  var URL_MODES = ["path", "host", "none"];
+  var EFFORTS = ["low", "medium", "high", ""];
+  var PROVIDER_IDS = ["claude", "openrouter", "openai", "custom"];
+  var EMPTY_MEMORY = { version: 2, spaces: {} };
+  var ok = (value) => ({ ok: true, value });
+  var fail = (problem) => ({ ok: false, problem });
+  var isOneOf = (options, value) => typeof value === "string" && options.includes(value);
+  var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
-// The first half of this file is pure logic with no browser APIs, so that
-// `node --test` can load it. The second half runs only inside a Zen window.
-
-const ZenTidyCore = (() => {
-  const DEFAULT_PROMPT = [
-    "Group browser tabs the way their owner thinks about the work, not by website.",
-    "Tabs about one Jira ticket, one GitHub pull request or issue, one document, one trip,",
-    "one purchase or one research question belong together, even across different sites.",
-    "Name a group after its subject in 1 to 4 words; put a ticket key or PR number first when there is one.",
-    "Prefer an existing group when a tab fits it. Leave a tab out when nothing fits: a group needs at least two tabs.",
-  ].join(" ");
-
-  const OUTPUT_RULES = [
-    "Reply with JSON only, no prose and no code fence, in this shape:",
-    '{"groups":[{"name":"<group name>","tabs":[<tab id>, ...]}]}',
-    "Use each tab id at most once. To add tabs to an existing group, reuse its exact name.",
-  ].join("\n");
-
-  const PROVIDERS = {
-    claude: { kind: "anthropic", baseUrl: "https://api.anthropic.com/v1", model: "claude-haiku-5-5" },
-    openrouter: { kind: "openai", baseUrl: "https://openrouter.ai/api/v1", model: "anthropic/claude-haiku-5.5" },
-    openai: { kind: "openai", baseUrl: "https://api.openai.com/v1", model: "" },
-    custom: { kind: "openai", baseUrl: "", model: "" },
-  };
-
-  const MEMORY_MAX_EXAMPLES = 10;
-  const EXAMPLE_MAX_TABS = 6;
-
-  const CSS = `
-.pinned-tabs-container-separator .zen-tidy-button[busy] {
-  pointer-events: none;
-}
-.pinned-tabs-container-separator .zen-tidy-button[busy] .toolbarbutton-text {
-  opacity: 1 !important;
-  animation: zen-tidy-pulse 1s ease-in-out infinite;
-}
-@keyframes zen-tidy-pulse {
-  50% { opacity: 0.3; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .pinned-tabs-container-separator .zen-tidy-button[busy] .toolbarbutton-text { animation: none; }
-}
-`;
-
-  /** Host of a URL, or "" when it has none (about:, file:, garbage). */
-  function hostOf(url) {
-    try {
-      return new URL(url).host.replace(/^www\./, "");
-    } catch {
-      return "";
+  // src/core/settings.ts
+  var SETTINGS = [
+    {
+      key: "provider",
+      pref: "zen-tidy.provider",
+      kind: "choice",
+      label: "Provider",
+      default: "claude",
+      options: [
+        { value: "claude", label: "Claude (Anthropic API)" },
+        { value: "openrouter", label: "OpenRouter" },
+        { value: "openai", label: "OpenAI" },
+        { value: "custom", label: "Custom OpenAI-compatible API (Ollama, ...)" }
+      ]
+    },
+    {
+      key: "apiKey",
+      pref: "zen-tidy.api_key",
+      kind: "secret",
+      label: "API key",
+      default: "",
+      placeholder: "sk-...",
+      description: "Your own key. It is kept in this browser profile's preferences and sent only to the provider you chose."
+    },
+    {
+      key: "model",
+      pref: "zen-tidy.model",
+      kind: "text",
+      label: "Model",
+      default: "",
+      placeholder: "claude-haiku-5-5",
+      description: "Empty uses claude-haiku-5-5 with Claude and anthropic/claude-haiku-5.5 with OpenRouter. OpenAI and custom providers need a model name."
+    },
+    {
+      key: "effort",
+      pref: "zen-tidy.effort",
+      kind: "choice",
+      label: "Effort",
+      default: "low",
+      options: [
+        { value: "low", label: "Low" },
+        { value: "medium", label: "Medium" },
+        { value: "high", label: "High" },
+        { value: "", label: "Do not send (for models without an effort setting)" }
+      ]
+    },
+    {
+      key: "baseUrl",
+      pref: "zen-tidy.base_url",
+      kind: "text",
+      label: "API address (custom provider)",
+      default: "",
+      placeholder: "http://localhost:11434/v1",
+      description: "Base address of an OpenAI-compatible API. Empty uses the chosen provider's own address."
+    },
+    {
+      key: "prompt",
+      pref: "zen-tidy.prompt",
+      kind: "longtext",
+      label: "How to tidy",
+      default: "",
+      placeholder: "Group by Jira ticket or GitHub PR; keep everything about one trip together",
+      description: "Describe in your own words how tabs should be grouped. Empty uses the built-in instructions."
+    },
+    {
+      key: "urlMode",
+      pref: "zen-tidy.url_mode",
+      kind: "choice",
+      label: "What to send about each tab",
+      default: "path",
+      options: [
+        { value: "path", label: "Title, site and path (best grouping)" },
+        { value: "host", label: "Title and site" },
+        { value: "none", label: "Title only" }
+      ],
+      description: "Query strings and fragments are never sent."
+    },
+    {
+      key: "useMemory",
+      pref: "zen-tidy.use_memory",
+      kind: "toggle",
+      label: "Remember past groupings",
+      default: true,
+      description: "Remembers the last 10 groups of each space, with a few of their tabs, in zen-tidy-memory.json in your profile folder, and shows them to the model next time. A group you renamed or dragged a tab into after a tidy counts as a correction and weighs more."
     }
-  }
-
-  /** What of a tab's address is sent: "path" = host and path, "host" = host only, "none" = nothing. Never the query or the fragment. */
-  function shareableUrl(url, mode) {
-    if (mode === "none") return "";
-    const host = hostOf(url);
-    if (!host) return "";
-    if (mode === "host") return host;
-    const { pathname } = new URL(url);
-    return pathname === "/" ? host : host + pathname;
-  }
-
-  /** A tab as it is sent to the provider and kept in the memory: its title, and its address cut down to what the user allows. */
-  function shareTab({ title, url }, urlMode = "path") {
-    const shared = shareableUrl(url, urlMode);
-    return shared ? { title, url: shared } : { title };
-  }
-
-  /** The system and user texts of one tidy request. */
-  function buildMessages({ prompt, tabs, existingGroups = [], memory = [], urlMode = "path" }) {
-    const payload = {
-      tabs: tabs.map(({ id, title, url }) => ({ id, ...shareTab({ title, url }, urlMode) })),
+  ];
+  var CLEAR_MEMORY_PREF = "zen-tidy.clear_memory";
+  var prefOf = (key) => SETTINGS.find((spec) => spec.key === key)?.pref ?? "";
+  function readSettings(prefs2) {
+    const text = (key) => prefs2.string(prefOf(key), "");
+    const provider = prefs2.string(prefOf("provider"), "claude");
+    const effort = prefs2.string(prefOf("effort"), "low");
+    const urlMode = prefs2.string(prefOf("urlMode"), "path");
+    return {
+      provider: isOneOf(PROVIDER_IDS, provider) ? provider : "claude",
+      apiKey: text("apiKey"),
+      model: text("model"),
+      effort: isOneOf(EFFORTS, effort) ? effort : "low",
+      baseUrl: text("baseUrl"),
+      prompt: text("prompt"),
+      urlMode: isOneOf(URL_MODES, urlMode) ? urlMode : "path",
+      useMemory: prefs2.boolean(prefOf("useMemory"), true)
     };
-    if (existingGroups.length) payload.existingGroups = existingGroups;
-    if (memory.length) payload.pastGroups = memory;
-    const system = [
-      (prompt || "").trim() || DEFAULT_PROMPT,
-      memory.length
-        ? "pastGroups shows how this person's tabs were grouped before: follow the same habits and reuse a past name when the subject is the same. A group marked correctedByUser was renamed or rearranged by hand after an earlier tidy, so it outweighs everything else."
-        : "",
-      OUTPUT_RULES,
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-    return { system, user: JSON.stringify(payload) };
   }
 
-  /** The first balanced JSON object or array in a model reply, which may be wrapped in prose or a code fence. */
+  // node_modules/.pnpm/ts-pattern@5.9.2/node_modules/ts-pattern/dist/index.js
+  var t = /* @__PURE__ */ Symbol.for("@ts-pattern/matcher");
+  var e = /* @__PURE__ */ Symbol.for("@ts-pattern/isVariadic");
+  var n = "@ts-pattern/anonymous-select-key";
+  var r = (t2) => Boolean(t2 && "object" == typeof t2);
+  var i = (e2) => e2 && !!e2[t];
+  var o = (n2, s2, c2) => {
+    if (i(n2)) {
+      const e2 = n2[t](), { matched: r2, selections: i2 } = e2.match(s2);
+      return r2 && i2 && Object.keys(i2).forEach((t2) => c2(t2, i2[t2])), r2;
+    }
+    if (r(n2)) {
+      if (!r(s2)) return false;
+      if (Array.isArray(n2)) {
+        if (!Array.isArray(s2)) return false;
+        let t2 = [], r2 = [], u = [];
+        for (const o2 of n2.keys()) {
+          const s3 = n2[o2];
+          i(s3) && s3[e] ? u.push(s3) : u.length ? r2.push(s3) : t2.push(s3);
+        }
+        if (u.length) {
+          if (u.length > 1) throw new Error("Pattern error: Using `...P.array(...)` several times in a single pattern is not allowed.");
+          if (s2.length < t2.length + r2.length) return false;
+          const e2 = s2.slice(0, t2.length), n3 = 0 === r2.length ? [] : s2.slice(-r2.length), i2 = s2.slice(t2.length, 0 === r2.length ? Infinity : -r2.length);
+          return t2.every((t3, n4) => o(t3, e2[n4], c2)) && r2.every((t3, e3) => o(t3, n3[e3], c2)) && (0 === u.length || o(u[0], i2, c2));
+        }
+        return n2.length === s2.length && n2.every((t3, e2) => o(t3, s2[e2], c2));
+      }
+      return Reflect.ownKeys(n2).every((e2) => {
+        const r2 = n2[e2];
+        return (e2 in s2 || i(u = r2) && "optional" === u[t]().matcherType) && o(r2, s2[e2], c2);
+        var u;
+      });
+    }
+    return Object.is(s2, n2);
+  };
+  var s = (e2) => {
+    var n2, o2, u;
+    return r(e2) ? i(e2) ? null != (n2 = null == (o2 = (u = e2[t]()).getSelectionKeys) ? void 0 : o2.call(u)) ? n2 : [] : Array.isArray(e2) ? c(e2, s) : c(Object.values(e2), s) : [];
+  };
+  var c = (t2, e2) => t2.reduce((t3, n2) => t3.concat(e2(n2)), []);
+  function a(t2) {
+    return Object.assign(t2, { optional: () => h(t2), and: (e2) => d(t2, e2), or: (e2) => y(t2, e2), select: (e2) => void 0 === e2 ? v(t2) : v(e2, t2) });
+  }
+  function h(e2) {
+    return a({ [t]: () => ({ match: (t2) => {
+      let n2 = {};
+      const r2 = (t3, e3) => {
+        n2[t3] = e3;
+      };
+      return void 0 === t2 ? (s(e2).forEach((t3) => r2(t3, void 0)), { matched: true, selections: n2 }) : { matched: o(e2, t2, r2), selections: n2 };
+    }, getSelectionKeys: () => s(e2), matcherType: "optional" }) });
+  }
+  function d(...e2) {
+    return a({ [t]: () => ({ match: (t2) => {
+      let n2 = {};
+      const r2 = (t3, e3) => {
+        n2[t3] = e3;
+      };
+      return { matched: e2.every((e3) => o(e3, t2, r2)), selections: n2 };
+    }, getSelectionKeys: () => c(e2, s), matcherType: "and" }) });
+  }
+  function y(...e2) {
+    return a({ [t]: () => ({ match: (t2) => {
+      let n2 = {};
+      const r2 = (t3, e3) => {
+        n2[t3] = e3;
+      };
+      return c(e2, s).forEach((t3) => r2(t3, void 0)), { matched: e2.some((e3) => o(e3, t2, r2)), selections: n2 };
+    }, getSelectionKeys: () => c(e2, s), matcherType: "or" }) });
+  }
+  function p(e2) {
+    return { [t]: () => ({ match: (t2) => ({ matched: Boolean(e2(t2)) }) }) };
+  }
+  function v(...e2) {
+    const r2 = "string" == typeof e2[0] ? e2[0] : void 0, i2 = 2 === e2.length ? e2[1] : "string" == typeof e2[0] ? void 0 : e2[0];
+    return a({ [t]: () => ({ match: (t2) => {
+      let e3 = { [null != r2 ? r2 : n]: t2 };
+      return { matched: void 0 === i2 || o(i2, t2, (t3, n2) => {
+        e3[t3] = n2;
+      }), selections: e3 };
+    }, getSelectionKeys: () => [null != r2 ? r2 : n].concat(void 0 === i2 ? [] : s(i2)) }) });
+  }
+  function b(t2) {
+    return true;
+  }
+  function w(t2) {
+    return "number" == typeof t2;
+  }
+  function S(t2) {
+    return "string" == typeof t2;
+  }
+  function j(t2) {
+    return "bigint" == typeof t2;
+  }
+  var K = a(p(b));
+  var O = a(p(b));
+  var x = (t2) => Object.assign(a(t2), { startsWith: (e2) => {
+    return x(d(t2, (n2 = e2, p((t3) => S(t3) && t3.startsWith(n2)))));
+    var n2;
+  }, endsWith: (e2) => {
+    return x(d(t2, (n2 = e2, p((t3) => S(t3) && t3.endsWith(n2)))));
+    var n2;
+  }, minLength: (e2) => x(d(t2, ((t3) => p((e3) => S(e3) && e3.length >= t3))(e2))), length: (e2) => x(d(t2, ((t3) => p((e3) => S(e3) && e3.length === t3))(e2))), maxLength: (e2) => x(d(t2, ((t3) => p((e3) => S(e3) && e3.length <= t3))(e2))), includes: (e2) => {
+    return x(d(t2, (n2 = e2, p((t3) => S(t3) && t3.includes(n2)))));
+    var n2;
+  }, regex: (e2) => {
+    return x(d(t2, (n2 = e2, p((t3) => S(t3) && Boolean(t3.match(n2))))));
+    var n2;
+  } });
+  var A = x(p(S));
+  var N = (t2) => Object.assign(a(t2), { between: (e2, n2) => N(d(t2, ((t3, e3) => p((n3) => w(n3) && t3 <= n3 && e3 >= n3))(e2, n2))), lt: (e2) => N(d(t2, ((t3) => p((e3) => w(e3) && e3 < t3))(e2))), gt: (e2) => N(d(t2, ((t3) => p((e3) => w(e3) && e3 > t3))(e2))), lte: (e2) => N(d(t2, ((t3) => p((e3) => w(e3) && e3 <= t3))(e2))), gte: (e2) => N(d(t2, ((t3) => p((e3) => w(e3) && e3 >= t3))(e2))), int: () => N(d(t2, p((t3) => w(t3) && Number.isInteger(t3)))), finite: () => N(d(t2, p((t3) => w(t3) && Number.isFinite(t3)))), positive: () => N(d(t2, p((t3) => w(t3) && t3 > 0))), negative: () => N(d(t2, p((t3) => w(t3) && t3 < 0))) });
+  var P = N(p(w));
+  var k = (t2) => Object.assign(a(t2), { between: (e2, n2) => k(d(t2, ((t3, e3) => p((n3) => j(n3) && t3 <= n3 && e3 >= n3))(e2, n2))), lt: (e2) => k(d(t2, ((t3) => p((e3) => j(e3) && e3 < t3))(e2))), gt: (e2) => k(d(t2, ((t3) => p((e3) => j(e3) && e3 > t3))(e2))), lte: (e2) => k(d(t2, ((t3) => p((e3) => j(e3) && e3 <= t3))(e2))), gte: (e2) => k(d(t2, ((t3) => p((e3) => j(e3) && e3 >= t3))(e2))), positive: () => k(d(t2, p((t3) => j(t3) && t3 > 0))), negative: () => k(d(t2, p((t3) => j(t3) && t3 < 0))) });
+  var T = k(p(j));
+  var B = a(p(function(t2) {
+    return "boolean" == typeof t2;
+  }));
+  var _ = a(p(function(t2) {
+    return "symbol" == typeof t2;
+  }));
+  var W = a(p(function(t2) {
+    return null == t2;
+  }));
+  var $ = a(p(function(t2) {
+    return null != t2;
+  }));
+  var I = class extends Error {
+    constructor(t2) {
+      let e2;
+      try {
+        e2 = JSON.stringify(t2);
+      } catch (n2) {
+        e2 = t2;
+      }
+      super(`Pattern matching error: no pattern matches value ${e2}`), this.input = void 0, this.input = t2;
+    }
+  };
+  var L = { matched: false, value: void 0 };
+  function M(t2) {
+    return new R(t2, L);
+  }
+  var R = class _R {
+    constructor(t2, e2) {
+      this.input = void 0, this.state = void 0, this.input = t2, this.state = e2;
+    }
+    with(...t2) {
+      if (this.state.matched) return this;
+      const e2 = t2[t2.length - 1], r2 = [t2[0]];
+      let i2;
+      3 === t2.length && "function" == typeof t2[1] ? i2 = t2[1] : t2.length > 2 && r2.push(...t2.slice(1, t2.length - 1));
+      let s2 = false, c2 = {};
+      const u = (t3, e3) => {
+        s2 = true, c2[t3] = e3;
+      }, a2 = !r2.some((t3) => o(t3, this.input, u)) || i2 && !Boolean(i2(this.input)) ? L : { matched: true, value: e2(s2 ? n in c2 ? c2[n] : c2 : this.input, this.input) };
+      return new _R(this.input, a2);
+    }
+    when(t2, e2) {
+      if (this.state.matched) return this;
+      const n2 = Boolean(t2(this.input));
+      return new _R(this.input, n2 ? { matched: true, value: e2(this.input, this.input) } : L);
+    }
+    otherwise(t2) {
+      return this.state.matched ? this.state.value : t2(this.input);
+    }
+    exhaustive(t2 = F) {
+      return this.state.matched ? this.state.value : t2(this.input);
+    }
+    run() {
+      return this.exhaustive();
+    }
+    returnType() {
+      return this;
+    }
+    narrow() {
+      return this;
+    }
+  };
+  function F(t2) {
+    throw new I(t2);
+  }
+
+  // src/core/memory.ts
+  var MEMORY_MAX_EXAMPLES = 10;
+  var EXAMPLE_MAX_TABS = 6;
+  var tabKey = (tab) => `${tab.title}
+${tab.url ?? ""}`;
+  function wasCorrected(previous, group) {
+    if (!previous) return true;
+    if (previous.name !== group.name) return true;
+    if (previous.more) return false;
+    const known = new Set(previous.tabs.map(tabKey));
+    return group.tabs.slice(0, EXAMPLE_MAX_TABS).some((tab) => !known.has(tabKey(tab)));
+  }
+  function toExample(previous, group, sighting, now) {
+    const corrected = sighting === "observed" ? wasCorrected(previous, group) : false;
+    const untouched = sighting === "observed" && previous !== void 0 && !corrected;
+    return {
+      groupId: group.groupId,
+      name: group.name,
+      tabs: group.tabs.slice(0, EXAMPLE_MAX_TABS),
+      corrected: corrected || (previous?.corrected ?? false),
+      at: untouched ? previous.at : now,
+      ...group.tabs.length > EXAMPLE_MAX_TABS ? { more: true } : {}
+    };
+  }
+  function rememberExamples(examples, groups, sighting, now = Date.now()) {
+    const seen = groups.filter((group) => group.name && group.tabs.length);
+    const seenIds = new Set(seen.map((group) => group.groupId));
+    const byId = new Map(examples.map((example) => [example.groupId, example]));
+    return [
+      ...seen.map((group) => toExample(byId.get(group.groupId), group, sighting, now)),
+      ...examples.filter((example) => !seenIds.has(example.groupId))
+    ].sort((a2, b2) => b2.at - a2.at).slice(0, MEMORY_MAX_EXAMPLES);
+  }
+
+  // src/core/plan.ts
+  var describePlanProblem = (problem) => M(problem).with("no-json", () => "The model's reply holds no JSON.").with("unfinished-json", () => "The model's reply holds unfinished JSON.").with("no-groups", () => `The model's reply has no "groups" list.`).exhaustive();
   function extractJson(text) {
-    const start = text.search(/[{[]/);
-    if (start < 0) throw new Error("The model's reply holds no JSON.");
-    const open = text[start];
+    const start2 = text.search(/[{[]/);
+    if (start2 < 0) return fail("no-json");
+    const open = text[start2];
     const close = open === "{" ? "}" : "]";
     let depth = 0;
     let inString = false;
-    for (let i = start; i < text.length; i++) {
-      const ch = text[i];
+    for (let i2 = start2; i2 < text.length; i2++) {
+      const ch = text[i2];
       if (inString) {
-        if (ch === "\\") i++;
+        if (ch === "\\") i2++;
         else if (ch === '"') inString = false;
       } else if (ch === '"') inString = true;
       else if (ch === open) depth++;
-      else if (ch === close && --depth === 0) return JSON.parse(text.slice(start, i + 1));
+      else if (ch === close && --depth === 0) {
+        try {
+          return ok(JSON.parse(text.slice(start2, i2 + 1)));
+        } catch {
+          return fail("no-json");
+        }
+      }
     }
-    throw new Error("The model's reply holds unfinished JSON.");
+    return fail("unfinished-json");
   }
-
-  /**
-   * Turns a model reply into a plan that is safe to apply: unknown and repeated
-   * tab ids are dropped, same-named groups are merged, and a new group with a
-   * single tab is dropped (one tab may still join an existing group).
-   */
-  function parsePlan(text, { tabIds, existingGroupNames = [] }) {
-    const parsed = extractJson(text);
-    const rawGroups = Array.isArray(parsed) ? parsed : parsed.groups;
-    if (!Array.isArray(rawGroups)) throw new Error('The model\'s reply has no "groups" list.');
-    const known = new Set(tabIds);
-    const used = new Set();
-    const existingByKey = new Map(existingGroupNames.map(name => [name.trim().toLowerCase(), name]));
-    const byKey = new Map();
+  var groupsOf = (parsed) => {
+    if (Array.isArray(parsed)) return parsed;
+    if (isRecord(parsed) && Array.isArray(parsed.groups)) return parsed.groups;
+    return null;
+  };
+  var idsOf = (raw) => {
+    if (Array.isArray(raw.tabs)) return raw.tabs;
+    if (Array.isArray(raw.tabIds)) return raw.tabIds;
+    return [];
+  };
+  function parsePlan(text, { tabCount, existingGroupNames }) {
+    const json = extractJson(text);
+    if (!json.ok) return json;
+    const rawGroups = groupsOf(json.value);
+    if (!rawGroups) return fail("no-groups");
+    const existingByKey = new Map(existingGroupNames.map((name) => [name.trim().toLowerCase(), name]));
+    const used = /* @__PURE__ */ new Set();
+    const byKey = /* @__PURE__ */ new Map();
     for (const raw of rawGroups) {
-      const name = typeof raw?.name === "string" ? raw.name.trim() : "";
-      const ids = Array.isArray(raw?.tabs) ? raw.tabs : raw?.tabIds;
-      if (!name || !Array.isArray(ids)) continue;
-      const key = name.toLowerCase();
+      if (!isRecord(raw) || typeof raw.name !== "string" || !raw.name.trim()) continue;
+      const key = raw.name.trim().toLowerCase();
       const group = byKey.get(key) ?? {
-        name: existingByKey.get(key) ?? name,
+        name: existingByKey.get(key) ?? raw.name.trim(),
         existing: existingByKey.has(key),
-        tabIds: [],
+        tabIds: []
       };
-      for (const id of ids) {
-        if (!known.has(id) || used.has(id)) continue;
+      for (const id of idsOf(raw)) {
+        if (typeof id !== "number" || !Number.isInteger(id) || id < 0 || id >= tabCount || used.has(id)) continue;
         used.add(id);
         group.tabIds.push(id);
       }
       byKey.set(key, group);
     }
-    return [...byKey.values()].filter(group => group.tabIds.length >= (group.existing ? 1 : 2));
+    return ok([...byKey.values()].filter((group) => group.tabIds.length >= (group.existing ? 1 : 2)));
   }
 
-  const tabKey = tab => `${tab.title}\n${tab.url ?? ""}`;
-
-  /**
-   * Updates one space's list of remembered groups and returns the new list, newest first, ten at most.
-   * `groups` are `{ groupId, name, tabs: [{ title, url? }] }` with tabs already cut down by shareTab.
-   * With `observed: false` they are what a tidy has just made. With `observed: true` they are the groups
-   * as they stand before the next tidy: one that was renamed, or holds a tab the memory did not put there,
-   * or was made by hand, is marked `corrected`.
-   */
-  function rememberExamples(examples = [], groups, { now = Date.now(), observed = false } = {}) {
-    const next = [...examples];
-    for (const { groupId, name, tabs } of groups) {
-      if (!name || !tabs.length) continue;
-      const index = next.findIndex(example => example.groupId === groupId);
-      const previous = index >= 0 ? next[index] : null;
-      const entry = { groupId, name, tabs: tabs.slice(0, EXAMPLE_MAX_TABS), corrected: previous?.corrected ?? false, at: now };
-      if (tabs.length > EXAMPLE_MAX_TABS) entry.more = true;
-      if (observed) {
-        if (!previous) entry.corrected = true;
-        else {
-          const known = new Set(previous.tabs.map(tabKey));
-          const renamed = previous.name !== name;
-          const gained = !previous.more && entry.tabs.some(tab => !known.has(tabKey(tab)));
-          if (renamed || gained) entry.corrected = true;
-          else entry.at = previous.at;
-        }
-      }
-      if (previous) next[index] = entry;
-      else next.push(entry);
-    }
-    return next.sort((a, b) => b.at - a.at).slice(0, MEMORY_MAX_EXAMPLES);
+  // src/core/prompt.ts
+  var DEFAULT_PROMPT = [
+    "Group browser tabs the way their owner thinks about the work, not by website.",
+    "Tabs about one Jira ticket, one GitHub pull request or issue, one document, one trip,",
+    "one purchase or one research question belong together, even across different sites.",
+    "Name a group after its subject in 1 to 4 words; put a ticket key or PR number first when there is one.",
+    "Prefer an existing group when a tab fits it. Leave a tab out when nothing fits: a group needs at least two tabs."
+  ].join(" ");
+  var MEMORY_RULES = "pastGroups shows how this person's tabs were grouped before: follow the same habits and reuse a past name when the subject is the same. A group marked correctedByUser was renamed or rearranged by hand after an earlier tidy, so it outweighs everything else.";
+  var OUTPUT_RULES = [
+    "Reply with JSON only, no prose and no code fence, in this shape:",
+    '{"groups":[{"name":"<group name>","tabs":[<tab id>, ...]}]}',
+    "Use each tab id at most once. To add tabs to an existing group, reuse its exact name."
+  ].join("\n");
+  var examplesForPrompt = (examples) => examples.map(({ name, tabs, corrected }) => corrected ? { name, tabs, correctedByUser: true } : { name, tabs });
+  function buildMessages({ prompt, tabs, existingGroups, pastGroups }) {
+    const system = [prompt.trim() || DEFAULT_PROMPT, pastGroups.length ? MEMORY_RULES : "", OUTPUT_RULES].filter(Boolean).join("\n\n");
+    const user = JSON.stringify({
+      tabs: tabs.map((tab, id) => ({ id, ...tab })),
+      ...existingGroups.length ? { existingGroups } : {},
+      ...pastGroups.length ? { pastGroups } : {}
+    });
+    return { system, user };
   }
 
-  /** The remembered groups as they go into a request. */
-  function examplesForPrompt(examples = []) {
-    return examples.map(({ name, tabs, corrected }) => (corrected ? { name, tabs, correctedByUser: true } : { name, tabs }));
+  // src/core/provider.ts
+  var PROVIDERS = {
+    claude: { wire: "anthropic", baseUrl: "https://api.anthropic.com/v1", model: "claude-haiku-5-5", needsKey: true },
+    openrouter: { wire: "openai", baseUrl: "https://openrouter.ai/api/v1", model: "anthropic/claude-haiku-5.5", needsKey: true },
+    openai: { wire: "openai", baseUrl: "https://api.openai.com/v1", model: "", needsKey: true },
+    custom: { wire: "openai", baseUrl: "", model: "", needsKey: false }
+  };
+  var describeSettingsProblem = (problem) => M(problem).with("missing-address", () => "Set the API address in Zen Tidy's settings.").with("missing-model", () => "Set the model in Zen Tidy's settings.").with("missing-key", () => "Paste your API key in Zen Tidy's settings.").exhaustive();
+  function resolveProvider(settings) {
+    const preset = PROVIDERS[settings.provider];
+    const baseUrl = (settings.baseUrl.trim() || preset.baseUrl).replace(/\/+$/, "");
+    const model = settings.model.trim() || preset.model;
+    const apiKey = settings.apiKey.trim();
+    if (!baseUrl) return fail("missing-address");
+    if (!model) return fail("missing-model");
+    if (!apiKey && preset.needsKey) return fail("missing-key");
+    return ok({ wire: preset.wire, baseUrl, model, apiKey, effort: settings.effort });
   }
-
-  /** Fills a provider preset with the user's overrides and says what is missing. */
-  function resolveProvider({ provider, apiKey, model, baseUrl, effort }) {
-    const preset = PROVIDERS[provider] ?? PROVIDERS.claude;
-    const resolved = {
-      kind: preset.kind,
-      baseUrl: ((baseUrl || "").trim() || preset.baseUrl).replace(/\/+$/, ""),
-      model: (model || "").trim() || preset.model,
-      apiKey: (apiKey || "").trim(),
-      effort: (effort || "").trim(),
-    };
-    if (!resolved.baseUrl) throw new Error("Zen Tidy: set the API address in the mod's settings.");
-    if (!resolved.model) throw new Error("Zen Tidy: set the model in the mod's settings.");
-    if (!resolved.apiKey && provider !== "custom") {
-      throw new Error("Zen Tidy: paste your API key in the mod's settings.");
-    }
-    return resolved;
-  }
-
-  /** The HTTP request of one tidy call. Two wire formats cover everything: Anthropic Messages and OpenAI chat completions. */
-  function buildRequest(resolved, { system, user }) {
-    if (resolved.kind === "anthropic") {
-      const body = {
-        model: resolved.model,
+  function buildRequest(provider, { system, user }) {
+    return M(provider.wire).with("anthropic", () => ({
+      url: `${provider.baseUrl}/messages`,
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": provider.apiKey,
+        "anthropic-version": "2026-10-21"
+      },
+      body: {
+        model: provider.model,
         max_tokens: 4096,
         system,
         messages: [{ role: "user", content: user }],
-      };
-      if (resolved.effort) body.output_config = { effort: resolved.effort };
-      return {
-        url: `${resolved.baseUrl}/messages`,
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": resolved.apiKey,
-          "anthropic-version": "2026-10-21",
-        },
-        body,
-      };
-    }
-    const headers = { "content-type": "application/json" };
-    if (resolved.apiKey) headers.authorization = `Bearer ${resolved.apiKey}`;
-    const body = {
-      model: resolved.model,
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: user },
-      ],
-    };
-    if (resolved.effort) body.reasoning_effort = resolved.effort;
-    return { url: `${resolved.baseUrl}/chat/completions`, headers, body };
+        ...provider.effort ? { output_config: { effort: provider.effort } } : {}
+      }
+    })).with("openai", () => ({
+      url: `${provider.baseUrl}/chat/completions`,
+      headers: {
+        "content-type": "application/json",
+        ...provider.apiKey ? { authorization: `Bearer ${provider.apiKey}` } : {}
+      },
+      body: {
+        model: provider.model,
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: user }
+        ],
+        ...provider.effort ? { reasoning_effort: provider.effort } : {}
+      }
+    })).exhaustive();
+  }
+  var describeReplyProblem = (problem) => M(problem).with("refused", () => "The model declined the request.").with("empty", () => "The model returned no text.").exhaustive();
+  var anthropicText = (json) => (Array.isArray(json.content) ? json.content : []).map((block) => isRecord(block) && block.type === "text" && typeof block.text === "string" ? block.text : "").join("");
+  var openaiText = (json) => {
+    const first = Array.isArray(json.choices) ? json.choices[0] : void 0;
+    const message = isRecord(first) ? first.message : void 0;
+    return isRecord(message) && typeof message.content === "string" ? message.content : "";
+  };
+  function extractReplyText(wire, json) {
+    if (!isRecord(json)) return fail("empty");
+    if (wire === "anthropic" && json.stop_reason === "refusal") return fail("refused");
+    const text = M(wire).with("anthropic", () => anthropicText(json)).with("openai", () => openaiText(json)).exhaustive();
+    return text ? ok(text) : fail("empty");
   }
 
-  /** The text of a provider's reply. */
-  function extractReplyText(kind, json) {
-    if (kind === "anthropic") {
-      if (json?.stop_reason === "refusal") throw new Error("The model declined the request.");
-      const text = (json?.content ?? [])
-        .filter(block => block.type === "text")
-        .map(block => block.text)
-        .join("");
-      if (!text) throw new Error("The model returned no text.");
-      return text;
-    }
-    const text = json?.choices?.[0]?.message?.content;
-    if (typeof text !== "string" || !text) throw new Error("The model returned no text.");
-    return text;
+  // src/core/share.ts
+  function hostOf(url) {
+    return URL.canParse(url) ? new URL(url).host.replace(/^www\./, "") : "";
+  }
+  function shareableUrl(url, mode) {
+    const host = hostOf(url);
+    if (!host) return "";
+    return M(mode).with("none", () => "").with("host", () => host).with("path", () => {
+      const { pathname } = new URL(url);
+      return pathname === "/" ? host : host + pathname;
+    }).exhaustive();
+  }
+  function shareTab({ title, url }, mode) {
+    const shared = shareableUrl(url, mode);
+    return shared ? { title, url: shared } : { title };
   }
 
-  return {
-    DEFAULT_PROMPT,
-    PROVIDERS,
-    hostOf,
-    shareableUrl,
-    buildMessages,
-    extractJson,
-    parsePlan,
-    shareTab,
-    rememberExamples,
-    examplesForPrompt,
-    CSS,
-    resolveProvider,
-    buildRequest,
-    extractReplyText,
-  };
-})();
-
-if (typeof module !== "undefined") module.exports = ZenTidyCore;
-
-// ---------------------------------------------------------------------------
-// Browser part
-// ---------------------------------------------------------------------------
-
-if (typeof window !== "undefined" && window.gBrowser && !window.gZenTidy) {
-  const PREF = "zen-tidy.";
-  const BUTTON_CLASS = "zen-tidy-button";
-  const STYLE_ID = "zen-tidy-style";
-  const CLEAR_SELECTOR = ".zen-workspace-close-unpinned-tabs-button";
-  const MEMORY_FILE = "zen-tidy-memory.json";
-
-  const pref = (name, fallback = "") => {
-    const key = PREF + name;
-    switch (Services.prefs.getPrefType(key)) {
-      case Services.prefs.PREF_STRING:
-        return Services.prefs.getStringPref(key, fallback);
-      case Services.prefs.PREF_BOOL:
-        return Services.prefs.getBoolPref(key, fallback);
-      default:
-        return fallback;
+  // src/core/tidy.ts
+  var describeFailure = (failure) => M(failure).with({ kind: "settings" }, ({ problem }) => describeSettingsProblem(problem)).with({ kind: "send", problem: { kind: "http" } }, ({ problem }) => `The provider answered ${problem.status}: ${problem.detail}`).with({ kind: "send", problem: { kind: "network" } }, ({ problem }) => `The provider could not be reached: ${problem.detail}`).with({ kind: "reply" }, ({ problem }) => describeReplyProblem(problem)).with({ kind: "plan" }, ({ problem }) => describePlanProblem(problem)).exhaustive();
+  var failed = (failure) => ({ kind: "failed", failure });
+  var snapshot = (group, urlMode) => ({
+    groupId: group.groupId,
+    name: group.name,
+    tabs: group.tabs.map((tab) => shareTab(tab, urlMode))
+  });
+  async function tidy(ports) {
+    const tabs = ports.looseTabs();
+    if (tabs.length < 2) return { kind: "nothing-to-do" };
+    const settings = ports.settings();
+    const provider = resolveProvider(settings);
+    if (!provider.ok) return failed({ kind: "settings", problem: provider.problem });
+    const groups = ports.groups();
+    const space = ports.spaceId();
+    const memory = settings.useMemory ? await ports.readMemory() : null;
+    const observed = memory ? rememberExamples(memory.spaces[space]?.examples ?? [], groups.map((group) => snapshot(group, settings.urlMode)), "observed", ports.now()) : [];
+    ports.sorting(tabs.map((tab) => tab.handle));
+    try {
+      const existingGroupNames = groups.map((group) => group.name).filter(Boolean);
+      const sent = await ports.send(
+        buildRequest(
+          provider.value,
+          buildMessages({
+            prompt: settings.prompt,
+            tabs: tabs.map((tab) => shareTab(tab, settings.urlMode)),
+            existingGroups: existingGroupNames,
+            pastGroups: examplesForPrompt(observed)
+          })
+        )
+      );
+      if (!sent.ok) return failed({ kind: "send", problem: sent.problem });
+      const reply = extractReplyText(provider.value.wire, sent.value);
+      if (!reply.ok) return failed({ kind: "reply", problem: reply.problem });
+      const plan = parsePlan(reply.value, { tabCount: tabs.length, existingGroupNames });
+      if (!plan.ok) return failed({ kind: "plan", problem: plan.problem });
+      const touched = /* @__PURE__ */ new Map();
+      for (const planned of plan.value) {
+        const handles = planned.tabIds.flatMap((id) => tabs[id]?.handle ?? []);
+        const existing = groups.find((group) => group.name === planned.name);
+        const applied = existing ? { groupId: existing.groupId, moved: ports.addToGroup(existing.groupId, handles) } : ports.createGroup(planned.name, handles);
+        if (applied?.moved) touched.set(applied.groupId, (touched.get(applied.groupId) ?? 0) + applied.moved);
+      }
+      if (memory) {
+        const made = ports.groups().filter((group) => touched.has(group.groupId));
+        const examples = rememberExamples(observed, made.map((group) => snapshot(group, settings.urlMode)), "applied", ports.now());
+        await ports.writeMemory({ version: 2, spaces: { ...memory.spaces, [space]: { examples } } });
+      }
+      const grouped = [...touched.values()].reduce((sum, moved) => sum + moved, 0);
+      return grouped ? { kind: "tidied", grouped, groups: touched.size } : { kind: "nothing-to-do" };
+    } finally {
+      ports.sorting([]);
     }
-  };
+  }
 
-  const memoryPath = () => PathUtils.join(PathUtils.profileDir, MEMORY_FILE);
-
-  /** The memory file: `{ version: 2, spaces: { <space id>: { examples: [...] } } }`. */
+  // src/browser/zen.ts
+  var MEMORY_FILE = "zen-tidy-memory.json";
+  var SORTING_ATTRIBUTE = "zen-tidy-sorting";
+  var memoryPath = () => PathUtils.join(PathUtils.profileDir, MEMORY_FILE);
+  var isMemory = (value) => isRecord(value) && value.version === 2 && isRecord(value.spaces);
   async function readMemory() {
     try {
-      const memory = await IOUtils.readJSON(memoryPath());
-      if (memory?.version === 2 && memory.spaces) return memory;
-    } catch {}
-    return { version: 2, spaces: {} };
+      const stored = await IOUtils.readJSON(memoryPath());
+      return isMemory(stored) ? stored : EMPTY_MEMORY;
+    } catch {
+      return EMPTY_MEMORY;
+    }
   }
-
   async function clearMemory(spaceId) {
     if (!spaceId) return IOUtils.remove(memoryPath(), { ignoreAbsent: true });
-    const memory = await readMemory();
-    delete memory.spaces[spaceId];
-    return IOUtils.writeJSON(memoryPath(), memory);
+    const { [spaceId]: _forgotten, ...spaces } = (await readMemory()).spaces;
+    await IOUtils.writeJSON(memoryPath(), { version: 2, spaces });
   }
-
-  const activeSpace = () => window.gZenWorkspaces?.activeWorkspace || "default";
-
-  const inActiveSpace = tab => {
-    const active = window.gZenWorkspaces?.activeWorkspace;
+  var prefs = {
+    string: (pref, fallback) => Services.prefs.getPrefType(pref) === Services.prefs.PREF_STRING ? Services.prefs.getStringPref(pref, fallback) : fallback,
+    boolean: (pref, fallback) => Services.prefs.getPrefType(pref) === Services.prefs.PREF_BOOL ? Services.prefs.getBoolPref(pref, fallback) : fallback
+  };
+  var activeSpace = () => gZenWorkspaces?.activeWorkspace || "default";
+  var inActiveSpace = (tab) => {
     const own = tab.getAttribute("zen-workspace-id");
-    return !active || !own || own === active;
+    return !gZenWorkspaces?.activeWorkspace || !own || own === gZenWorkspaces.activeWorkspace;
   };
-
-  /** Unpinned tabs of the active space that sit in no group and no folder. */
+  var isLoose = (tab) => tab.isConnected && !tab.pinned && !tab.closing && !tab.group && !tab.hasAttribute("zen-essential") && !tab.hasAttribute("zen-glance-tab") && !tab.hasAttribute("zen-empty-tab") && inActiveSpace(tab);
+  var facts = (tab) => ({ title: tab.label, url: tab.linkedBrowser?.currentURI?.spec ?? "" });
+  var plainGroups = () => (gBrowser.tabGroups ?? []).filter(
+    (group) => !group.isZenFolder && !group.pinned && group.tabs.length > 0 && group.tabs.every((tab) => !tab.pinned && inActiveSpace(tab))
+  );
   function looseTabs() {
-    return gBrowser.tabs.filter(
-      tab =>
-        !tab.pinned &&
-        !tab.closing &&
-        !tab.group &&
-        !tab.hasAttribute("zen-essential") &&
-        !tab.hasAttribute("zen-glance-tab") &&
-        !tab.hasAttribute("zen-empty-tab") &&
-        inActiveSpace(tab)
-    );
-  }
-
-  /** Tab groups (not Zen folders) among the unpinned tabs of the active space. */
-  function plainGroups() {
-    return (gBrowser.tabGroups ?? []).filter(
-      group =>
-        !group.isZenFolder &&
-        !group.pinned &&
-        group.tabs.length &&
-        group.tabs.every(tab => !tab.pinned && inActiveSpace(tab))
-    );
-  }
-
-  const tabFacts = tab => ({ title: tab.label, url: tab.linkedBrowser?.currentURI?.spec ?? "" });
-
-  async function askModel(messages) {
-    const resolved = ZenTidyCore.resolveProvider({
-      provider: pref("provider", "claude"),
-      apiKey: pref("api_key"),
-      model: pref("model"),
-      baseUrl: pref("base_url"),
-      effort: pref("effort", "low"),
-    });
-    const { url, headers, body } = ZenTidyCore.buildRequest(resolved, messages);
-    const response = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      credentials: "omit",
-      signal: AbortSignal.timeout(60_000),
-    });
-    if (!response.ok) {
-      throw new Error(`Zen Tidy: the provider answered ${response.status}: ${(await response.text()).slice(0, 300)}`);
-    }
-    return ZenTidyCore.extractReplyText(resolved.kind, await response.json());
-  }
-
-  async function tidy() {
     const selected = gBrowser.selectedTabs.length > 1 ? new Set(gBrowser.selectedTabs) : null;
-    const tabs = looseTabs().filter(tab => !selected || selected.has(tab));
-    if (tabs.length < 2) return { grouped: 0, groups: 0 };
-
-    const urlMode = pref("url_mode", "path");
-    const groups = plainGroups();
-    const groupNames = groups.map(group => group.label).filter(Boolean);
-    const describeGroup = group => ({
-      groupId: group.id,
-      name: group.label,
-      tabs: group.tabs.map(tab => ZenTidyCore.shareTab(tabFacts(tab), urlMode)),
-    });
-
-    // What the groups look like now, before this tidy, is where the user's own
-    // renames and drags since the last tidy show up.
-    const useMemory = pref("use_memory", true);
-    const space = activeSpace();
-    const memory = useMemory ? await readMemory() : null;
-    let examples = memory
-      ? ZenTidyCore.rememberExamples(memory.spaces[space]?.examples, groups.map(describeGroup), { observed: true })
-      : [];
-
-    const described = tabs.map((tab, id) => ({ id, ...tabFacts(tab) }));
-    const reply = await askModel(
-      ZenTidyCore.buildMessages({
-        prompt: pref("prompt"),
-        tabs: described,
-        existingGroups: groupNames,
-        memory: ZenTidyCore.examplesForPrompt(examples),
-        urlMode,
-      })
-    );
-    const plan = ZenTidyCore.parsePlan(reply, {
-      tabIds: described.map(tab => tab.id),
-      existingGroupNames: groupNames,
-    });
-
-    const touched = [];
-    let grouped = 0;
-    for (const { name, tabIds } of plan) {
-      const members = tabIds.map(id => tabs[id]).filter(tab => tab.isConnected && !tab.closing && !tab.group);
-      let group = groups.find(each => each.label === name);
-      if (group) {
-        if (!members.length) continue;
-        group.addTabs(members);
-      } else {
-        if (members.length < 2) continue;
-        group = gBrowser.addTabGroup(members, { label: name, insertBefore: members[0] });
-      }
-      grouped += members.length;
-      if (group) touched.push(group);
-    }
-
-    if (memory) {
-      examples = ZenTidyCore.rememberExamples(examples, touched.map(describeGroup));
-      memory.spaces[space] = { examples };
-      await IOUtils.writeJSON(memoryPath(), memory);
-    }
-    return { grouped, groups: touched.length };
+    return gBrowser.tabs.filter((tab) => isLoose(tab) && (!selected || selected.has(tab))).map((tab) => ({ ...facts(tab), handle: tab }));
   }
-
-  let running = false;
-  const buttons = () => document.querySelectorAll(`.${BUTTON_CLASS}`);
-
-  async function onCommand(button) {
-    if (running) return;
-    running = true;
-    for (const each of buttons()) each.setAttribute("busy", "true");
-    try {
-      const { grouped, groups } = await tidy();
-      button.setAttribute("tooltiptext", groups ? `Tidied ${grouped} tabs into ${groups} groups` : "Nothing to tidy");
-    } catch (error) {
-      console.error(error);
-      button.setAttribute("tooltiptext", String(error.message ?? error));
-      Services.prompt.alert(window, "Zen Tidy", String(error.message ?? error));
-    } finally {
-      running = false;
-      for (const each of buttons()) each.removeAttribute("busy");
-    }
-  }
-
-  /** Puts a Tidy button right before Zen's Clear button in every separator row; it inherits Clear's look from Zen's own stylesheet. */
-  function ensureButtons() {
-    for (const row of document.querySelectorAll(".pinned-tabs-container-separator")) {
-      if (row.querySelector(`.${BUTTON_CLASS}`)) continue;
-      const button = document.createXULElement("toolbarbutton");
-      button.className = BUTTON_CLASS;
-      button.setAttribute("label", "Tidy");
-      button.setAttribute("tooltiptext", "Sort unpinned tabs into groups");
-      button.addEventListener("command", () => onCommand(button));
-      const clear = row.querySelector(CLEAR_SELECTOR);
-      if (clear) clear.before(button);
-      else row.append(button);
-    }
-  }
-
-  let scheduled = false;
-  const scheduleEnsure = () => {
-    if (scheduled) return;
-    scheduled = true;
-    requestAnimationFrame(() => {
-      scheduled = false;
-      ensureButtons();
-    });
-  };
-
-  // Zen builds one separator row per space, and builds them lazily.
-  const observer = new MutationObserver(scheduleEnsure);
-
-  // Sine's settings can only flip preferences, so "clear the memory" is a checkbox that unticks itself.
-  const clearPrefObserver = {
-    observe() {
-      if (!pref("clear_memory", false)) return;
-      clearMemory().finally(() => Services.prefs.setBoolPref(PREF + "clear_memory", false));
+  var zenPorts = {
+    settings: () => readSettings(prefs),
+    spaceId: activeSpace,
+    looseTabs,
+    groups: () => plainGroups().map((group) => ({ groupId: group.id, name: group.label, tabs: group.tabs.map(facts) })),
+    addToGroup(groupId, tabs) {
+      const group = plainGroups().find((each) => each.id === groupId);
+      const members = tabs.filter(isLoose);
+      if (!group || !members.length) return 0;
+      group.addTabs(members);
+      return members.length;
     },
+    createGroup(name, tabs) {
+      const members = tabs.filter(isLoose);
+      const first = members[0];
+      if (!first || members.length < 2) return null;
+      const group = gBrowser.addTabGroup(members, { label: name, insertBefore: first });
+      return group ? { groupId: group.id, moved: members.length } : null;
+    },
+    readMemory,
+    writeMemory: async (memory) => {
+      await IOUtils.writeJSON(memoryPath(), memory);
+    },
+    async send({ url, headers, body }) {
+      try {
+        const response = await fetch(url, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          credentials: "omit",
+          signal: AbortSignal.timeout(6e4)
+        });
+        if (!response.ok) return fail({ kind: "http", status: response.status, detail: (await response.text()).slice(0, 300) });
+        return ok(await response.json());
+      } catch (error) {
+        return fail({ kind: "network", detail: error instanceof Error ? error.message : String(error) });
+      }
+    },
+    sorting(tabs) {
+      for (const tab of document.querySelectorAll(`[${SORTING_ATTRIBUTE}]`)) tab.removeAttribute(SORTING_ATTRIBUTE);
+      tabs.forEach((tab, index) => {
+        tab.setAttribute(SORTING_ATTRIBUTE, "");
+        tab.style.setProperty("--zen-tidy-delay", `${index % 8 * 90}ms`);
+      });
+    },
+    now: () => Date.now()
   };
 
-  const start = () => {
-    if (!document.getElementById(STYLE_ID)) {
-      const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
-      style.id = STYLE_ID;
-      style.textContent = ZenTidyCore.CSS;
-      document.documentElement.appendChild(style);
-    }
-    ensureButtons();
-    observer.observe(document.getElementById("tabbrowser-tabs") ?? document.documentElement, {
-      childList: true,
-      subtree: true,
-    });
-    Services.prefs.addObserver(PREF + "clear_memory", clearPrefObserver);
-  };
-
-  /** Removes everything the mod added to this window. */
-  const stop = () => {
-    observer.disconnect();
-    Services.prefs.removeObserver(PREF + "clear_memory", clearPrefObserver);
-    for (const each of buttons()) each.remove();
-    document.getElementById(STYLE_ID)?.remove();
-    delete window.gZenTidy;
-  };
-
-  window.gZenTidy = { tidy, stop, readMemory, clearMemory, activeSpace, core: ZenTidyCore };
-  if (document.readyState === "complete") start();
-  else window.addEventListener("load", start, { once: true });
+  // src/browser/styles.ts
+  var BUTTON_CLASS = "zen-tidy-button";
+  var ROW_SELECTOR = ".pinned-tabs-container-separator";
+  var CSS = `
+${ROW_SELECTOR} .${BUTTON_CLASS}[state="running"] {
+  pointer-events: none !important;
 }
+${ROW_SELECTOR} .${BUTTON_CLASS}:not([state="idle"]) .toolbarbutton-text {
+  opacity: 1 !important;
+}
+${ROW_SELECTOR} .${BUTTON_CLASS}[state="running"] .toolbarbutton-text {
+  background: linear-gradient(90deg, currentColor 0%, currentColor 35%, transparent 50%, currentColor 65%, currentColor 100%) 0 0 / 300% 100%;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: zen-tidy-sweep 1.1s linear infinite;
+}
+${ROW_SELECTOR}:has(.${BUTTON_CLASS}[state="running"]) toolbarseparator {
+  background: linear-gradient(90deg, var(--zen-pinned-separator-color) 0%, var(--zen-primary-color, AccentColor) 50%, var(--zen-pinned-separator-color) 100%) 0 0 / 200% 100%;
+  animation: zen-tidy-sweep 1.1s linear infinite;
+}
+.tabbrowser-tab[${SORTING_ATTRIBUTE}] .tab-background {
+  animation: zen-tidy-breathe 1.2s ease-in-out infinite;
+  animation-delay: var(--zen-tidy-delay, 0ms);
+}
+@keyframes zen-tidy-sweep {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+@keyframes zen-tidy-breathe {
+  50% { background-color: color-mix(in srgb, var(--zen-primary-color, AccentColor) 22%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  ${ROW_SELECTOR} .${BUTTON_CLASS} .toolbarbutton-text,
+  ${ROW_SELECTOR} toolbarseparator,
+  .tabbrowser-tab[${SORTING_ATTRIBUTE}] .tab-background {
+    animation: none !important;
+  }
+}
+`;
+
+  // src/browser/button.ts
+  var CLEAR_SELECTOR = ".zen-workspace-close-unpinned-tabs-button";
+  var RESULT_SHOWN_MS = 2500;
+  var face = (state) => M(state).with({ kind: "idle" }, () => ({ label: "Tidy", tooltip: "Sort unpinned tabs into groups", disabled: false })).with({ kind: "running" }, () => ({ label: "Tidying", tooltip: "Sorting your tabs...", disabled: true })).with({ kind: "finished", outcome: { kind: "tidied" } }, ({ outcome }) => ({
+    label: `Tidied ${outcome.grouped}`,
+    tooltip: `Tidied ${outcome.grouped} tabs into ${outcome.groups} groups`,
+    disabled: false
+  })).with({ kind: "finished", outcome: { kind: "nothing-to-do" } }, () => ({
+    label: "Nothing to tidy",
+    tooltip: "No loose tabs that belong together",
+    disabled: false
+  })).with({ kind: "finished", outcome: { kind: "failed" } }, ({ outcome }) => ({
+    label: "Tidy failed",
+    tooltip: describeFailure(outcome.failure),
+    disabled: false
+  })).exhaustive();
+  var buttons = () => [...document.querySelectorAll(`.${BUTTON_CLASS}`)];
+  function paint(button, state) {
+    const { label, tooltip, disabled } = face(state);
+    button.setAttribute("state", state.kind);
+    button.setAttribute("label", label);
+    button.setAttribute("tooltiptext", tooltip);
+    button.toggleAttribute("disabled", disabled);
+  }
+  function createButtons(run) {
+    let state = { kind: "idle" };
+    let resetTimer;
+    const show = (next) => {
+      state = next;
+      for (const button of buttons()) paint(button, state);
+    };
+    async function press() {
+      if (state.kind === "running") return;
+      window.clearTimeout(resetTimer);
+      show({ kind: "running" });
+      const outcome = await run().catch((error) => {
+        console.error(error);
+        return { kind: "failed", failure: { kind: "send", problem: { kind: "network", detail: String(error) } } };
+      });
+      show({ kind: "finished", outcome });
+      if (outcome.kind === "failed") Services.prompt.alert(window, "Zen Tidy", describeFailure(outcome.failure));
+      resetTimer = window.setTimeout(() => show({ kind: "idle" }), RESULT_SHOWN_MS);
+    }
+    function ensure() {
+      for (const row of document.querySelectorAll(ROW_SELECTOR)) {
+        if (row.querySelector(`.${BUTTON_CLASS}`)) continue;
+        const button = document.createXULElement("toolbarbutton");
+        button.className = BUTTON_CLASS;
+        button.addEventListener("command", () => void press());
+        paint(button, state);
+        const clear = row.querySelector(CLEAR_SELECTOR);
+        if (clear) clear.before(button);
+        else row.append(button);
+      }
+    }
+    function remove() {
+      window.clearTimeout(resetTimer);
+      for (const button of buttons()) button.remove();
+    }
+    return { ensure, remove, press };
+  }
+
+  // src/browser/main.ts
+  var STYLE_ID = "zen-tidy-style";
+  function start() {
+    const run = () => tidy(zenPorts);
+    const buttons2 = createButtons(run);
+    const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
+    style.id = STYLE_ID;
+    style.textContent = CSS;
+    document.documentElement.appendChild(style);
+    let scheduled = false;
+    const observer = new MutationObserver(() => {
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        buttons2.ensure();
+      });
+    });
+    observer.observe(document.getElementById("tabbrowser-tabs") ?? document.documentElement, { childList: true, subtree: true });
+    buttons2.ensure();
+    const clearObserver = {
+      observe() {
+        if (!prefs.boolean(CLEAR_MEMORY_PREF, false)) return;
+        void clearMemory().finally(() => Services.prefs.setBoolPref(CLEAR_MEMORY_PREF, false));
+      }
+    };
+    Services.prefs.addObserver(CLEAR_MEMORY_PREF, clearObserver);
+    window.gZenTidy = {
+      tidy: run,
+      readMemory,
+      clearMemory,
+      /** Removes everything the mod added to this window. */
+      stop() {
+        observer.disconnect();
+        Services.prefs.removeObserver(CLEAR_MEMORY_PREF, clearObserver);
+        zenPorts.sorting([]);
+        buttons2.remove();
+        style.remove();
+        delete window.gZenTidy;
+      }
+    };
+  }
+  if (window.gBrowser && !window.gZenTidy) {
+    if (document.readyState === "complete") start();
+    else window.addEventListener("load", start, { once: true });
+  }
+})();

@@ -4,6 +4,15 @@
   "license": "MIT",
   "scripts": {
     "test": "node --test",
-    "build": "sh scripts/build-xpi.sh"
-  }
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.ts",
+    "check": "pnpm typecheck && pnpm test && pnpm build"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "ts-pattern": "^5.9.2",
+    "typescript": "^6"
+  },
+  "type": "module"
 }

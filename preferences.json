@@ -1,116 +1,116 @@
 [
   {
     "type": "dropdown",
-    "label": "Provider",
     "property": "zen-tidy.provider",
+    "label": "Provider",
     "defaultValue": "claude",
     "options": [
       {
-        "label": "Claude (Anthropic API)",
-        "value": "claude"
+        "value": "claude",
+        "label": "Claude (Anthropic API)"
       },
       {
-        "label": "OpenRouter",
-        "value": "openrouter"
+        "value": "openrouter",
+        "label": "OpenRouter"
       },
       {
-        "label": "OpenAI",
-        "value": "openai"
+        "value": "openai",
+        "label": "OpenAI"
       },
       {
-        "label": "Custom OpenAI-compatible API (Ollama, ...)",
-        "value": "custom"
+        "value": "custom",
+        "label": "Custom OpenAI-compatible API (Ollama, ...)"
       }
     ]
   },
   {
     "type": "string",
-    "label": "API key",
     "property": "zen-tidy.api_key",
-    "placeholder": "sk-...",
+    "label": "API key",
     "defaultValue": "",
-    "description": "Your own key. It is stored only in this browser profile's settings and sent only to the provider you chose."
+    "description": "Your own key. It is kept in this browser profile's preferences and sent only to the provider you chose.",
+    "placeholder": "sk-..."
   },
   {
     "type": "string",
-    "label": "Model",
     "property": "zen-tidy.model",
-    "placeholder": "claude-haiku-5-5",
+    "label": "Model",
     "defaultValue": "",
-    "description": "Empty uses claude-haiku-5-5 with Claude and anthropic/claude-haiku-5.5 with OpenRouter. OpenAI and custom providers need a model name."
+    "description": "Empty uses claude-haiku-5-5 with Claude and anthropic/claude-haiku-5.5 with OpenRouter. OpenAI and custom providers need a model name.",
+    "placeholder": "claude-haiku-5-5"
   },
   {
     "type": "dropdown",
-    "label": "Effort",
     "property": "zen-tidy.effort",
+    "label": "Effort",
     "defaultValue": "low",
     "options": [
       {
-        "label": "Low",
-        "value": "low"
+        "value": "low",
+        "label": "Low"
       },
       {
-        "label": "Medium",
-        "value": "medium"
+        "value": "medium",
+        "label": "Medium"
       },
       {
-        "label": "High",
-        "value": "high"
+        "value": "high",
+        "label": "High"
       },
       {
-        "label": "Do not send (for models without an effort setting)",
-        "value": ""
+        "value": "",
+        "label": "Do not send (for models without an effort setting)"
       }
     ]
   },
   {
     "type": "string",
-    "label": "API address (custom provider)",
     "property": "zen-tidy.base_url",
-    "placeholder": "https://openrouter.ai/api/v1",
+    "label": "API address (custom provider)",
     "defaultValue": "",
-    "description": "Base address of an OpenAI-compatible API. Empty uses the chosen provider's own address."
+    "description": "Base address of an OpenAI-compatible API. Empty uses the chosen provider's own address.",
+    "placeholder": "http://localhost:11434/v1"
   },
   {
     "type": "string",
-    "label": "How to tidy (your prompt)",
     "property": "zen-tidy.prompt",
-    "placeholder": "Group by Jira ticket or GitHub PR; keep everything about one trip together",
+    "label": "How to tidy",
     "defaultValue": "",
-    "description": "Describe in your own words how tabs should be grouped. Empty uses the built-in instructions."
+    "description": "Describe in your own words how tabs should be grouped. Empty uses the built-in instructions.",
+    "placeholder": "Group by Jira ticket or GitHub PR; keep everything about one trip together"
   },
   {
     "type": "dropdown",
-    "label": "What to send about each tab",
     "property": "zen-tidy.url_mode",
+    "label": "What to send about each tab",
     "defaultValue": "path",
+    "description": "Query strings and fragments are never sent.",
     "options": [
       {
-        "label": "Title, site and path (best grouping)",
-        "value": "path"
+        "value": "path",
+        "label": "Title, site and path (best grouping)"
       },
       {
-        "label": "Title and site",
-        "value": "host"
+        "value": "host",
+        "label": "Title and site"
       },
       {
-        "label": "Title only",
-        "value": "none"
+        "value": "none",
+        "label": "Title only"
       }
-    ],
-    "description": "Query strings and fragments are never sent."
+    ]
   },
   {
     "type": "checkbox",
-    "label": "Remember past groupings",
     "property": "zen-tidy.use_memory",
+    "label": "Remember past groupings",
     "defaultValue": true,
     "description": "Remembers the last 10 groups of each space, with a few of their tabs, in zen-tidy-memory.json in your profile folder, and shows them to the model next time. A group you renamed or dragged a tab into after a tidy counts as a correction and weighs more."
   },
   {
     "type": "checkbox",
-    "label": "Clear the memory now",
     "property": "zen-tidy.clear_memory",
+    "label": "Clear the memory now",
     "defaultValue": false,
     "description": "Tick to forget all remembered groups. The box unticks itself when done."
   }

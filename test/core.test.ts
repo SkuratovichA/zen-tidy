@@ -1,0 +1,224 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { MemoryExample } from "../src/core/domain.ts";
+import { rememberExamples } from "../src/core/memory.ts";
+import { extractJson, parsePlan } from "../src/core/plan.ts";
+import { DEFAULT_PROMPT, buildMessages, examplesForPrompt } from "../src/core/prompt.ts";
+import { buildRequest, extractReplyText, resolveProvider } from "../src/core/provider.ts";
+import { SETTINGS, acceptsValue, readSettings, specOf } from "../src/core/settings.ts";
+import { shareTab, shareableUrl } from "../src/core/share.ts";
+
+const TABS = [
+  { title: "PROJ-142 Fix login redirect - Jira", url: "https://acme.atlassian.net/browse/PROJ-142?focusedId=9#c" },
+  { title: "Fix login redirect by me · Pull Request #88", url: "https://github.com/acme/app/pull/88/files?w=1" },
+  { title: "New Tab", url: "about:newtab" },
+];
+
+const blank = { provider: "claude", apiKey: "", model: "", baseUrl: "", effort: "low" } as const;
+
+test("shareableUrl never leaks a query or a fragment", () => {
+  assert.equal(shareableUrl(TABS[0]!.url, "path"), "acme.atlassian.net/browse/PROJ-142");
+  assert.equal(shareableUrl(TABS[1]!.url, "host"), "github.com");
+  assert.equal(shareableUrl(TABS[1]!.url, "none"), "");
+  assert.equal(shareableUrl("https://www.example.com/", "path"), "example.com");
+  assert.equal(shareableUrl("about:newtab", "path"), "");
+  assert.deepEqual(shareTab(TABS[2]!, "path"), { title: "New Tab" });
+});
+
+test("buildMessages carries the user's prompt, numbered tabs, existing groups and memory", () => {
+  const { system, user } = buildMessages({
+    prompt: "  Group by ticket.  ",
+    tabs: TABS.map(tab => shareTab(tab, "path")),
+    existingGroups: ["Lisbon"],
+    pastGroups: [{ name: "PROJ-101", tabs: [{ title: "x" }], correctedByUser: true }],
+  });
+  assert.ok(system.startsWith("Group by ticket."));
+  assert.ok(system.includes("correctedByUser"));
+  assert.ok(system.includes('{"groups":'));
+  assert.deepEqual(JSON.parse(user), {
+    tabs: [
+      { id: 0, title: TABS[0]!.title, url: "acme.atlassian.net/browse/PROJ-142" },
+      { id: 1, title: TABS[1]!.title, url: "github.com/acme/app/pull/88/files" },
+      { id: 2, title: "New Tab" },
+    ],
+    existingGroups: ["Lisbon"],
+    pastGroups: [{ name: "PROJ-101", tabs: [{ title: "x" }], correctedByUser: true }],
+  });
+});
+
+test("buildMessages falls back to the built-in prompt and omits empty sections", () => {
+  const { system, user } = buildMessages({ prompt: "", tabs: [{ title: "a" }], existingGroups: [], pastGroups: [] });
+  assert.ok(system.startsWith(DEFAULT_PROMPT));
+  assert.ok(!system.includes("pastGroups"));
+  assert.deepEqual(Object.keys(JSON.parse(user)), ["tabs"]);
+});
+
+const plan = (text: string, tabCount: number, existingGroupNames: string[] = []) => parsePlan(text, { tabCount, existingGroupNames });
+
+test("parsePlan reads JSON wrapped in prose and a code fence", () => {
+  const reply = 'Sure!\n```json\n{"groups":[{"name":"PROJ-142 login","tabs":[0,1]},{"name":"Lisbon","tabs":[2,3]}]}\n```\nDone.';
+  assert.deepEqual(plan(reply, 5), {
+    ok: true,
+    value: [
+      { name: "PROJ-142 login", existing: false, tabIds: [0, 1] },
+      { name: "Lisbon", existing: false, tabIds: [2, 3] },
+    ],
+  });
+});
+
+test("parsePlan drops unknown ids, repeated ids, non-numbers and single-tab new groups", () => {
+  const reply = JSON.stringify({
+    groups: [{ name: "A", tabs: [0, 1, 99, "2", 1.5, -1] }, { name: "B", tabs: [1, 2] }, { name: "C", tabs: [3, 4] }, { name: "", tabs: [3] }, { name: "D" }, "junk"],
+  });
+  assert.deepEqual(plan(reply, 5), {
+    ok: true,
+    value: [
+      { name: "A", existing: false, tabIds: [0, 1] },
+      { name: "C", existing: false, tabIds: [3, 4] },
+    ],
+  });
+});
+
+test("parsePlan lets one tab join an existing group and keeps the group's own spelling", () => {
+  const reply = '[{"name":"lisbon","tabIds":[0]},{"name":"Lisbon ","tabIds":[1]}]';
+  assert.deepEqual(plan(reply, 2, ["Lisbon"]), { ok: true, value: [{ name: "Lisbon", existing: true, tabIds: [0, 1] }] });
+});
+
+test("parsePlan names what is wrong with a reply", () => {
+  assert.deepEqual(plan("I cannot do that.", 1), { ok: false, problem: "no-json" });
+  assert.deepEqual(plan('{"result":"ok"}', 1), { ok: false, problem: "no-groups" });
+  assert.deepEqual(plan('{"groups":[{"name":"A"', 1), { ok: false, problem: "unfinished-json" });
+});
+
+test("extractJson is not fooled by braces inside strings", () => {
+  assert.deepEqual(extractJson('x {"groups":[{"name":"a } b \\" c","tabs":[1]}]} y'), {
+    ok: true,
+    value: { groups: [{ name: 'a } b " c', tabs: [1] }] },
+  });
+});
+
+const lisbon = {
+  groupId: "g1",
+  name: "Lisbon",
+  tabs: [{ title: "Lisbon flights", url: "kayak.com/flights/PRG-LIS" }, { title: "Hotels in Lisbon", url: "booking.com/city/pt/lisbon.html" }],
+};
+
+test("rememberExamples stores what a tidy made, newest first, without mutating its input", () => {
+  const before: MemoryExample[] = [{ groupId: "g0", name: "Old", tabs: [{ title: "a" }], corrected: false, at: 1 }];
+  const after = rememberExamples(before, [lisbon], "applied", 50);
+  assert.deepEqual(after, [{ ...lisbon, corrected: false, at: 50 }, before[0]]);
+  assert.equal(before.length, 1);
+});
+
+test("rememberExamples leaves an untouched group alone, and a closed tab is not a correction", () => {
+  const stored = rememberExamples([], [lisbon], "applied", 50);
+  assert.deepEqual(rememberExamples(stored, [lisbon], "observed", 90), stored);
+  const [entry] = rememberExamples(stored, [{ ...lisbon, tabs: lisbon.tabs.slice(0, 1) }], "observed", 90);
+  assert.equal(entry?.corrected, false);
+  assert.equal(entry?.tabs.length, 1);
+});
+
+test("rememberExamples marks a rename, a dragged-in tab and a hand-made group as corrections", () => {
+  const stored = rememberExamples([], [lisbon], "applied", 50);
+  const [renamed] = rememberExamples(stored, [{ ...lisbon, name: "Trip to Lisbon" }], "observed", 90);
+  assert.deepEqual([renamed?.name, renamed?.corrected, renamed?.at], ["Trip to Lisbon", true, 90]);
+  const [gained] = rememberExamples(stored, [{ ...lisbon, tabs: [...lisbon.tabs, { title: "TAP check-in" }] }], "observed", 90);
+  assert.equal(gained?.corrected, true);
+  const byHand = rememberExamples(stored, [{ groupId: "g9", name: "Taxes", tabs: [{ title: "Form" }] }], "observed", 90);
+  assert.deepEqual(byHand.map(example => [example.name, example.corrected]), [["Taxes", true], ["Lisbon", false]]);
+});
+
+test("rememberExamples keeps a correction when a later tidy adds tabs to the group", () => {
+  const corrected = rememberExamples([], [lisbon], "observed", 50);
+  const [entry] = rememberExamples(corrected, [{ ...lisbon, tabs: [...lisbon.tabs, { title: "x" }] }], "applied", 60);
+  assert.equal(entry?.corrected, true);
+  assert.equal(entry?.tabs.length, 3);
+});
+
+test("rememberExamples keeps ten groups and six tabs of each, and a truncated group never looks corrected", () => {
+  let examples: MemoryExample[] = [];
+  for (let i = 0; i < 14; i++) examples = rememberExamples(examples, [{ groupId: `g${i}`, name: `n${i}`, tabs: [{ title: "t" }] }], "applied", i);
+  assert.deepEqual(examples.map(example => example.name), ["n13", "n12", "n11", "n10", "n9", "n8", "n7", "n6", "n5", "n4"]);
+  const big = { groupId: "big", name: "Big", tabs: Array.from({ length: 8 }, (_, i) => ({ title: `t${i}` })) };
+  const stored = rememberExamples([], [big], "applied", 1);
+  assert.equal(stored[0]?.tabs.length, 6);
+  assert.equal(rememberExamples(stored, [{ ...big, tabs: big.tabs.toReversed() }], "observed", 2)[0]?.corrected, false);
+});
+
+test("examplesForPrompt sends names and tabs and flags the user's corrections", () => {
+  assert.deepEqual(
+    examplesForPrompt([
+      { groupId: "a", name: "A", tabs: [{ title: "x" }], corrected: true, at: 2 },
+      { groupId: "b", name: "B", tabs: [{ title: "y", url: "b.com" }], corrected: false, at: 1 },
+    ]),
+    [{ name: "A", tabs: [{ title: "x" }], correctedByUser: true }, { name: "B", tabs: [{ title: "y", url: "b.com" }] }],
+  );
+});
+
+test("resolveProvider defaults to Claude Haiku and names what is missing", () => {
+  assert.deepEqual(resolveProvider({ ...blank, apiKey: " k " }), {
+    ok: true,
+    value: { wire: "anthropic", baseUrl: "https://api.anthropic.com/v1", model: "claude-haiku-5-5", apiKey: "k", effort: "low" },
+  });
+  assert.deepEqual(resolveProvider(blank), { ok: false, problem: "missing-key" });
+  assert.deepEqual(resolveProvider({ ...blank, provider: "openai", apiKey: "k" }), { ok: false, problem: "missing-model" });
+  assert.deepEqual(resolveProvider({ ...blank, provider: "custom", model: "m" }), { ok: false, problem: "missing-address" });
+  assert.deepEqual(resolveProvider({ ...blank, provider: "custom", model: "m", baseUrl: "http://localhost:11434/v1/" }), {
+    ok: true,
+    value: { wire: "openai", baseUrl: "http://localhost:11434/v1", model: "m", apiKey: "", effort: "low" },
+  });
+});
+
+test("buildRequest speaks Anthropic Messages to Claude and chat completions to everything else", () => {
+  const messages = { system: "S", user: "U" };
+  const claude = resolveProvider({ ...blank, apiKey: "k" });
+  assert.ok(claude.ok);
+  assert.deepEqual(buildRequest(claude.value, messages), {
+    url: "https://api.anthropic.com/v1/messages",
+    headers: { "content-type": "application/json", "x-api-key": "k", "anthropic-version": "2026-10-21" },
+    body: { model: "claude-haiku-5-5", max_tokens: 4096, system: "S", messages: [{ role: "user", content: "U" }], output_config: { effort: "low" } },
+  });
+  const openrouter = resolveProvider({ ...blank, provider: "openrouter", apiKey: "k" });
+  assert.ok(openrouter.ok);
+  assert.deepEqual(buildRequest(openrouter.value, messages), {
+    url: "https://openrouter.ai/api/v1/chat/completions",
+    headers: { "content-type": "application/json", authorization: "Bearer k" },
+    body: { model: "anthropic/claude-haiku-5.5", messages: [{ role: "system", content: "S" }, { role: "user", content: "U" }], reasoning_effort: "low" },
+  });
+  const local = resolveProvider({ ...blank, provider: "custom", model: "m", baseUrl: "http://localhost:1/v1", effort: "" });
+  assert.ok(local.ok);
+  const request = buildRequest(local.value, messages);
+  assert.deepEqual(Object.keys(request.headers), ["content-type"]);
+  assert.ok(!("reasoning_effort" in request.body));
+});
+
+test("extractReplyText reads both reply formats and names an empty or refused one", () => {
+  const anthropic = { content: [{ type: "thinking", thinking: "" }, { type: "text", text: "A" }, { type: "text", text: "B" }] };
+  assert.deepEqual(extractReplyText("anthropic", anthropic), { ok: true, value: "AB" });
+  assert.deepEqual(extractReplyText("openai", { choices: [{ message: { content: "C" } }] }), { ok: true, value: "C" });
+  assert.deepEqual(extractReplyText("anthropic", { stop_reason: "refusal", content: [] }), { ok: false, problem: "refused" });
+  assert.deepEqual(extractReplyText("openai", { choices: [] }), { ok: false, problem: "empty" });
+  assert.deepEqual(extractReplyText("openai", "nonsense"), { ok: false, problem: "empty" });
+});
+
+test("readSettings falls back to defaults for missing and unknown values", () => {
+  const stored: Record<string, string | boolean> = { "zen-tidy.provider": "nonsense", "zen-tidy.url_mode": "host", "zen-tidy.use_memory": false };
+  const settings = readSettings({
+    string: (pref, fallback) => (typeof stored[pref] === "string" ? stored[pref] : fallback),
+    boolean: (pref, fallback) => (typeof stored[pref] === "boolean" ? stored[pref] : fallback),
+  });
+  assert.deepEqual(settings, { provider: "claude", apiKey: "", model: "", effort: "low", baseUrl: "", prompt: "", urlMode: "host", useMemory: false });
+});
+
+test("the settings table covers every setting once and guards what may be stored", () => {
+  assert.deepEqual(SETTINGS.map(spec => spec.key).toSorted(), ["apiKey", "baseUrl", "effort", "model", "prompt", "provider", "urlMode", "useMemory"]);
+  const provider = specOf("provider");
+  const memory = specOf("useMemory");
+  assert.ok(provider && memory);
+  assert.equal(acceptsValue(provider, "openrouter"), true);
+  assert.equal(acceptsValue(provider, "nonsense"), false);
+  assert.equal(acceptsValue(provider, true), false);
+  assert.equal(acceptsValue(memory, false), true);
+  assert.equal(acceptsValue(memory, "yes"), false);
+  assert.equal(specOf("nope"), undefined);
+});

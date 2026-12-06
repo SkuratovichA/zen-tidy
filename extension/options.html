@@ -25,55 +25,9 @@
   <body>
     <h1>Zen Tidy</h1>
 
-    <label>Provider
-      <select data-setting="provider">
-        <option value="claude">Claude (Anthropic API)</option>
-        <option value="openrouter">OpenRouter</option>
-        <option value="openai">OpenAI</option>
-        <option value="custom">Custom OpenAI-compatible API (Ollama, ...)</option>
-      </select>
-    </label>
-
-    <label>API key
-      <input type="password" data-setting="api_key" placeholder="sk-..." autocomplete="off" />
-      <small>Your own key. It is kept in this browser profile's preferences and sent only to the provider you chose.</small>
-    </label>
-
-    <label>Model
-      <input type="text" data-setting="model" placeholder="claude-haiku-5-5" />
-      <small>Empty uses claude-haiku-5-5 with Claude and anthropic/claude-haiku-5.5 with OpenRouter. OpenAI and custom providers need a model name.</small>
-    </label>
-
-    <label>Effort
-      <select data-setting="effort">
-        <option value="low">Low</option>
-        <option value="medium">Medium</option>
-        <option value="high">High</option>
-        <option value="">Do not send (for models without an effort setting)</option>
-      </select>
-    </label>
-
-    <label>API address (custom provider)
-      <input type="text" data-setting="base_url" placeholder="http://localhost:11434/v1" />
-    </label>
-
-    <label>How to tidy
-      <textarea data-setting="prompt" placeholder="Group by Jira ticket or GitHub PR; keep everything about one trip together"></textarea>
-      <small>Describe in your own words how tabs should be grouped. Empty uses the built-in instructions.</small>
-    </label>
-
-    <label>What to send about each tab
-      <select data-setting="url_mode">
-        <option value="path">Title, site and path (best grouping)</option>
-        <option value="host">Title and site</option>
-        <option value="none">Title only</option>
-      </select>
-      <small>Query strings and fragments are never sent.</small>
-    </label>
+    <div id="settings"></div>
 
     <h2>Memory</h2>
-    <label class="inline"><input type="checkbox" data-setting="use_memory" /> Remember past groupings</label>
-    <small>The last 10 groups of each space, with a few of their tabs, are shown to the model next time. A group you renamed or dragged a tab into after a tidy counts as a correction and weighs more. Everything stays in zen-tidy-memory.json in your profile folder.</small>
     <div id="memory"></div>
 
     <script src="options.js"></script>

@@ -2,7 +2,7 @@
 
 A **Tidy** button for [Zen Browser](https://zen-browser.app), right next to **Clear** on the line between pinned and unpinned tabs. One click sends the titles and addresses of your loose tabs to an LLM and sorts them into tab groups by subject: one group per Jira ticket, per GitHub pull request, per trip, per thing you are researching.
 
-> Status: early. Checked on Zen 1.25.1b with a faked provider reply: the button, group creation, joining an existing group, the memory and the `.xpi` install all work. Not yet run against a real provider.
+> Status: early. Checked on Zen 1.25.1b: the button, the running animation and lock, group creation, joining an existing group, the memory, the settings page and the `.xpi` install work, and a real tidy through OpenRouter with Claude Haiku took under three seconds. The Sine install is not tested yet.
 
 ## What it does
 
@@ -27,6 +27,7 @@ Gmail                      (fits nowhere, stays loose)
 - Only loose tabs of the current space are touched: never pinned tabs, essentials, or tabs already in a group or folder.
 - Select several tabs first to tidy only those.
 - A tab that fits an existing group joins it.
+- While the model thinks, the button reads **Tidying**, a highlight sweeps across it and the tabs being sorted pulse; the button cannot be pressed again until the tidy ends. Then it says what happened ("Tidied 4", "Nothing to tidy", "Tidy failed") for a moment.
 
 ## Settings
 
@@ -62,14 +63,24 @@ Not tested yet.
 ## Development
 
 ```bash
-pnpm test
+pnpm install
 ```
 
 ```bash
-pnpm build
+pnpm check
 ```
 
-`zen-tidy.uc.js` holds the pure logic (prompt, reply parsing, memory, provider requests) in its first half, loaded by the tests under Node, and the browser part in its second half. `extension/` wraps the same file as an extension with a settings page.
+`pnpm check` runs the type check, the tests and the build. The build writes `zen-tidy.uc.js` and `preferences.json` for Sine and `dist/zen-tidy.xpi`; both generated files are committed because Sine installs straight from the repository.
+
+| Path | What lives there |
+|---|---|
+| `src/core/domain.ts` | The vocabulary: tabs, groups, memory, settings, `Result`. |
+| `src/core/settings.ts` | One table of every setting. The preference names, the Sine `preferences.json` and the extension's settings page are all derived from it. |
+| `src/core/tidy.ts` | The whole tidy as one function over ports (`TidyPorts`), with every outcome and failure as a union. Knows nothing about the browser. |
+| `src/core/share.ts`, `prompt.ts`, `plan.ts`, `memory.ts`, `provider.ts` | Pure steps: what leaves the browser, the prompt, reading the model's reply, the memory, the two wire formats. |
+| `src/browser/` | The only code that touches Zen: the ports (`zen.ts`), the button as a state machine (`button.ts`), the styles. |
+| `src/extension/` | The `.xpi` wrapper: the experiment API and the settings page. |
+| `test/` | The core, and the tidy pipeline run against a sidebar faked in memory. |
 
 ## License
 
