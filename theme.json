@@ -1,10 +1,10 @@
 {
   "id": "zen-tidy",
   "name": "Zen Tidy",
-  "description": "A Tidy button next to Clear: an LLM sorts your loose tabs into tab groups by subject. Your own API key (Claude by default, OpenAI or any OpenAI-compatible API), an editable prompt, and a local memory of past groupings.",
+  "description": "Tidy tabs. Automated tab grouping with LLMs: a Tidy button next to Clear, your own API key (Claude, OpenRouter, OpenAI or any OpenAI-compatible API).",
   "homepage": "https://github.com/SkuratovichA/zen-tidy",
   "readme": "https://raw.githubusercontent.com/SkuratovichA/zen-tidy/main/README.md",
-  "image": "",
+  "image": "https://raw.githubusercontent.com/SkuratovichA/zen-tidy/main/docs/tidy.png",
   "author": "SkuratovichA",
   "version": "0.1.0",
   "scripts": {
