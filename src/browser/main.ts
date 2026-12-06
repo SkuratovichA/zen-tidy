@@ -1,7 +1,6 @@
-import { CLEAR_MEMORY_PREF, readSettings } from "../core/settings.ts";
+import { CLEAR_MEMORY_PREF } from "../core/settings.ts";
 import { tidy } from "../core/tidy.ts";
 import { createButtons } from "./button.ts";
-import { followOpener } from "./follow.ts";
 import { CSS } from "./styles.ts";
 import { clearMemory, prefs, readMemory, zenPorts } from "./zen.ts";
 
@@ -40,8 +39,6 @@ function start(): void {
   };
   Services.prefs.addObserver(CLEAR_MEMORY_PREF, clearObserver);
 
-  const stopFollowing = followOpener(() => readSettings(prefs).followOpener);
-
   window.gZenTidy = {
     tidy: run,
     readMemory,
@@ -49,7 +46,6 @@ function start(): void {
     /** Removes everything the mod added to this window. */
     stop(): void {
       observer.disconnect();
-      stopFollowing();
       Services.prefs.removeObserver(CLEAR_MEMORY_PREF, clearObserver);
       zenPorts.sorting([]);
       buttons.remove();

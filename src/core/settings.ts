@@ -112,15 +112,6 @@ export const SETTINGS = [
     description:
       "Remembers the last 10 groups of each space, with a few of their tabs, in zen-tidy-memory.json in your profile folder, and shows them to the model next time. A group you renamed or dragged a tab into after a tidy counts as a correction and weighs more.",
   },
-  {
-    key: "followOpener",
-    pref: "zen-tidy.follow_opener",
-    kind: "toggle",
-    label: "Keep new tabs in their group",
-    default: false,
-    description:
-      "A link opened in a new tab (Cmd+click, middle click) from a tab that sits in a folder or a group opens right below that tab, inside the same folder or group, instead of at the top of the sidebar.",
-  },
 ] as const satisfies readonly SettingSpec[];
 
 /** The preference that makes the mod forget everything; a checkbox in Sine's settings, which can only flip preferences. */
@@ -154,7 +145,6 @@ export function readSettings(prefs: PrefReader): Settings {
     prompt: text("prompt"),
     urlMode: isOneOf(URL_MODES, urlMode) ? urlMode : "path",
     useMemory: prefs.boolean(prefOf("useMemory"), true),
-    followOpener: prefs.boolean(prefOf("followOpener"), false),
   };
 }
 

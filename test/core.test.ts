@@ -207,11 +207,11 @@ test("readSettings falls back to defaults for missing and unknown values", () =>
     string: (pref, fallback) => (typeof stored[pref] === "string" ? stored[pref] : fallback),
     boolean: (pref, fallback) => (typeof stored[pref] === "boolean" ? stored[pref] : fallback),
   });
-  assert.deepEqual(settings, { provider: "claude", apiKey: "", model: "", effort: "low", baseUrl: "", prompt: "", urlMode: "host", useMemory: false, followOpener: false });
+  assert.deepEqual(settings, { provider: "claude", apiKey: "", model: "", effort: "low", baseUrl: "", prompt: "", urlMode: "host", useMemory: false });
 });
 
 test("the settings table covers every setting once and guards what may be stored", () => {
-  assert.deepEqual(SETTINGS.map(spec => spec.key).toSorted(), ["apiKey", "baseUrl", "effort", "followOpener", "model", "prompt", "provider", "urlMode", "useMemory"]);
+  assert.deepEqual(SETTINGS.map(spec => spec.key).toSorted(), ["apiKey", "baseUrl", "effort", "model", "prompt", "provider", "urlMode", "useMemory"]);
   const provider = specOf("provider");
   const memory = specOf("useMemory");
   assert.ok(provider && memory);

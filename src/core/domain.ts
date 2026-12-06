@@ -61,8 +61,6 @@ export interface Settings {
   readonly prompt: string;
   readonly urlMode: UrlMode;
   readonly useMemory: boolean;
-  /** A tab opened from a tab in a group or folder joins that group. */
-  readonly followOpener: boolean;
 }
 
 export type Result<Value, Problem> =
