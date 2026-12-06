@@ -4,6 +4,10 @@ A **Tidy** button for [Zen Browser](https://zen-browser.app), right next to **Cl
 
 > Status: early. Checked on Zen 1.25.1b: the button, the running animation and lock, group creation, joining an existing group, the memory, the settings page and the `.xpi` install work, and a real tidy through OpenRouter with Claude Haiku took under three seconds. The Sine install is not tested yet.
 
+![Loose tabs, the button while the model thinks, and the groups it made](docs/tidy.png)
+
+Before, while tidying, after.
+
 ## What it does
 
 You have these unpinned tabs:
@@ -40,6 +44,8 @@ Gmail                      (fits nowhere, stays loose)
 | How to tidy | Your own instructions, in your own words: "group by ticket", "keep everything about one client together". |
 | What to send | Title with site and path, title with site, or title only. Query strings and fragments are never sent. |
 | Remember past groupings | Keeps the last 10 groups of each space, with up to 6 of their tabs, in `zen-tidy-memory.json` in your profile folder, and shows them to the model next time. If you rename a group or drag a tab into it after a tidy, the next tidy notices and treats that group as a correction that outweighs the rest. You can look at the memory and clear it in the settings. |
+
+![The settings page with the memory of past groups](docs/settings.png)
 
 ## Install
 
