@@ -1,5 +1,5 @@
 import { match } from "ts-pattern";
-import { fail, isRecord, ok } from "./domain.ts";
+import { fail, isRecord, ok, tryCatch } from "./domain.ts";
 import type { PlannedGroup, Result } from "./domain.ts";
 
 export type PlanProblem = "no-json" | "unfinished-json" | "no-groups";
@@ -11,30 +11,22 @@ export const describePlanProblem = (problem: PlanProblem): string =>
     .with("no-groups", () => 'The model\'s reply has no "groups" list.')
     .exhaustive();
 
-/** The first balanced JSON object or array in a reply that may be wrapped in prose or a code fence. */
+/**
+ * The JSON object or array in a reply that may be wrapped in prose or a code fence.
+ * It starts at the first opening bracket and ends at the first matching closing bracket
+ * that makes the text between them parse, so a bracket inside a string cannot end it early.
+ */
 export function extractJson(text: string): Result<unknown, "no-json" | "unfinished-json"> {
   const start = text.search(/[{[]/);
   if (start < 0) return fail("no-json");
-  const open = text[start];
-  const close = open === "{" ? "}" : "]";
-  let depth = 0;
-  let inString = false;
-  for (let i = start; i < text.length; i++) {
-    const ch = text[i];
-    if (inString) {
-      if (ch === "\\") i++;
-      else if (ch === '"') inString = false;
-    } else if (ch === '"') inString = true;
-    else if (ch === open) depth++;
-    else if (ch === close && --depth === 0) {
-      try {
-        return ok(JSON.parse(text.slice(start, i + 1)));
-      } catch {
-        return fail("no-json");
-      }
-    }
-  }
-  return fail("unfinished-json");
+  const close = text[start] === "{" ? "}" : "]";
+  const ends = [...text.matchAll(/[}\]]/g)].filter(found => found.index > start && found[0] === close).map(found => found.index);
+  const parsed = ends
+    .values()
+    .map(end => tryCatch<unknown>(() => JSON.parse(text.slice(start, end + 1))))
+    .find(attempt => attempt.ok);
+  if (parsed?.ok) return ok(parsed.value);
+  return fail(ends.length ? "no-json" : "unfinished-json");
 }
 
 export interface PlanContext {

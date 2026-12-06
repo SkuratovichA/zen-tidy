@@ -126,3 +126,16 @@ test("tidy names every way it can fail, touches no tab, and always unmarks the t
     assert.equal(state.sorting.at(-1) ?? 0, 0);
   }
 });
+
+test("tidy turns a crash inside the browser into a failure it can describe, and still unmarks the tabs", async () => {
+  const { state, ports } = world({ loose: [tab("a"), tab("b")], reply: claudeSays([{ name: "A", tabs: [0, 1] }]) });
+  const outcome = await tidy({
+    ...ports,
+    createGroup: () => {
+      throw new Error("the sidebar is gone");
+    },
+  });
+  assert.deepEqual(outcome, { kind: "failed", failure: { kind: "unexpected", detail: "the sidebar is gone" } });
+  assert.equal(describeFailure({ kind: "unexpected", detail: "the sidebar is gone" }), "Something went wrong: the sidebar is gone");
+  assert.equal(state.sorting.at(-1), 0);
+});

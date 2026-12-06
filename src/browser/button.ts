@@ -1,3 +1,4 @@
+import { detailOf, tryCatch } from "../core/domain.ts";
 import { match } from "ts-pattern";
 import { describeFailure } from "../core/tidy.ts";
 import type { TidyOutcome } from "../core/tidy.ts";
@@ -64,10 +65,8 @@ export function createButtons(run: () => Promise<TidyOutcome>) {
     if (state.kind === "running") return;
     window.clearTimeout(resetTimer);
     show({ kind: "running" });
-    const outcome = await run().catch((error: unknown): TidyOutcome => {
-      console.error(error);
-      return { kind: "failed", failure: { kind: "send", problem: { kind: "network", detail: String(error) } } };
-    });
+    const ran = await tryCatch(run);
+    const outcome: TidyOutcome = ran.ok ? ran.value : { kind: "failed", failure: { kind: "unexpected", detail: detailOf(ran.problem) } };
     show({ kind: "finished", outcome });
     if (outcome.kind === "failed") Services.prompt.alert(window, "Zen Tidy", describeFailure(outcome.failure));
     resetTimer = window.setTimeout(() => show({ kind: "idle" }), RESULT_SHOWN_MS);

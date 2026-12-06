@@ -1,4 +1,4 @@
-import { EMPTY_MEMORY, fail, isRecord, ok } from "../core/domain.ts";
+import { EMPTY_MEMORY, detailOf, fail, isRecord, ok, tryCatch } from "../core/domain.ts";
 import type { Memory } from "../core/domain.ts";
 import { readSettings } from "../core/settings.ts";
 import type { PrefReader } from "../core/settings.ts";
@@ -14,12 +14,8 @@ const memoryPath = (): string => PathUtils.join(PathUtils.profileDir, MEMORY_FIL
 const isMemory = (value: unknown): value is Memory => isRecord(value) && value.version === 2 && isRecord(value.spaces);
 
 export async function readMemory(): Promise<Memory> {
-  try {
-    const stored = await IOUtils.readJSON(memoryPath());
-    return isMemory(stored) ? stored : EMPTY_MEMORY;
-  } catch {
-    return EMPTY_MEMORY;
-  }
+  const stored = await tryCatch(() => IOUtils.readJSON(memoryPath()));
+  return stored.ok && isMemory(stored.value) ? stored.value : EMPTY_MEMORY;
 }
 
 /** Forgets one space, or everything when no space is named. */
@@ -98,19 +94,16 @@ export const zenPorts: TidyPorts<ZenTab> = {
   },
 
   async send({ url, headers, body }) {
-    try {
-      const response = await fetch(url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        credentials: "omit",
-        signal: AbortSignal.timeout(60_000),
-      });
-      if (!response.ok) return fail({ kind: "http", status: response.status, detail: (await response.text()).slice(0, 300) });
-      return ok(await response.json());
-    } catch (error) {
-      return fail({ kind: "network", detail: error instanceof Error ? error.message : String(error) });
-    }
+    const unreachable = (thrown: unknown) => fail({ kind: "network" as const, detail: detailOf(thrown) });
+    const response = await tryCatch(() =>
+      fetch(url, { method: "POST", headers, body: JSON.stringify(body), credentials: "omit", signal: AbortSignal.timeout(60_000) }),
+    );
+    if (!response.ok) return unreachable(response.problem);
+    const text = await tryCatch(() => response.value.text());
+    if (!text.ok) return unreachable(text.problem);
+    if (!response.value.ok) return fail({ kind: "http", status: response.value.status, detail: text.value.slice(0, 300) });
+    const parsed = tryCatch<unknown>(() => JSON.parse(text.value));
+    return parsed.ok ? ok(parsed.value) : unreachable(parsed.problem);
   },
 
   sorting(tabs) {

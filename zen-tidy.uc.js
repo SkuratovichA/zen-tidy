@@ -13,6 +13,16 @@
   var EMPTY_MEMORY = { version: 2, spaces: {} };
   var ok = (value) => ({ ok: true, value });
   var fail = (problem) => ({ ok: false, problem });
+  function tryCatch(work) {
+    try {
+      const value = work();
+      return isPromiseLike(value) ? Promise.resolve(value).then(ok, fail) : ok(value);
+    } catch (thrown) {
+      return fail(thrown);
+    }
+  }
+  var isPromiseLike = (value) => typeof value === "object" && value !== null && "then" in value && typeof value.then === "function";
+  var detailOf = (thrown) => thrown instanceof Error ? thrown.message : String(thrown);
   var isOneOf = (options, value) => typeof value === "string" && options.includes(value);
   var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -342,26 +352,11 @@ ${tab.url ?? ""}`;
   function extractJson(text) {
     const start2 = text.search(/[{[]/);
     if (start2 < 0) return fail("no-json");
-    const open = text[start2];
-    const close = open === "{" ? "}" : "]";
-    let depth = 0;
-    let inString = false;
-    for (let i2 = start2; i2 < text.length; i2++) {
-      const ch = text[i2];
-      if (inString) {
-        if (ch === "\\") i2++;
-        else if (ch === '"') inString = false;
-      } else if (ch === '"') inString = true;
-      else if (ch === open) depth++;
-      else if (ch === close && --depth === 0) {
-        try {
-          return ok(JSON.parse(text.slice(start2, i2 + 1)));
-        } catch {
-          return fail("no-json");
-        }
-      }
-    }
-    return fail("unfinished-json");
+    const close = text[start2] === "{" ? "}" : "]";
+    const ends = [...text.matchAll(/[}\]]/g)].filter((found) => found.index > start2 && found[0] === close).map((found) => found.index);
+    const parsed = ends.values().map((end) => tryCatch(() => JSON.parse(text.slice(start2, end + 1)))).find((attempt) => attempt.ok);
+    if (parsed?.ok) return ok(parsed.value);
+    return fail(ends.length ? "no-json" : "unfinished-json");
   }
   var groupsOf = (parsed) => {
     if (Array.isArray(parsed)) return parsed;
@@ -505,7 +500,7 @@ ${tab.url ?? ""}`;
   }
 
   // src/core/tidy.ts
-  var describeFailure = (failure) => M(failure).with({ kind: "settings" }, ({ problem }) => describeSettingsProblem(problem)).with({ kind: "send", problem: { kind: "http" } }, ({ problem }) => `The provider answered ${problem.status}: ${problem.detail}`).with({ kind: "send", problem: { kind: "network" } }, ({ problem }) => `The provider could not be reached: ${problem.detail}`).with({ kind: "reply" }, ({ problem }) => describeReplyProblem(problem)).with({ kind: "plan" }, ({ problem }) => describePlanProblem(problem)).exhaustive();
+  var describeFailure = (failure) => M(failure).with({ kind: "settings" }, ({ problem }) => describeSettingsProblem(problem)).with({ kind: "send", problem: { kind: "http" } }, ({ problem }) => `The provider answered ${problem.status}: ${problem.detail}`).with({ kind: "send", problem: { kind: "network" } }, ({ problem }) => `The provider could not be reached: ${problem.detail}`).with({ kind: "reply" }, ({ problem }) => describeReplyProblem(problem)).with({ kind: "plan" }, ({ problem }) => describePlanProblem(problem)).with({ kind: "unexpected" }, ({ detail }) => `Something went wrong: ${detail}`).exhaustive();
   var failed = (failure) => ({ kind: "failed", failure });
   var snapshot = (group, urlMode) => ({
     groupId: group.groupId,
@@ -523,7 +518,7 @@ ${tab.url ?? ""}`;
     const memory = settings.useMemory ? await ports.readMemory() : null;
     const observed = memory ? rememberExamples(memory.spaces[space]?.examples ?? [], groups.map((group) => snapshot(group, settings.urlMode)), "observed", ports.now()) : [];
     ports.sorting(tabs.map((tab) => tab.handle));
-    try {
+    const outcome = await tryCatch(async () => {
       const existingGroupNames = groups.map((group) => group.name).filter(Boolean);
       const sent = await ports.send(
         buildRequest(
@@ -555,9 +550,9 @@ ${tab.url ?? ""}`;
       }
       const grouped = [...touched.values()].reduce((sum, moved) => sum + moved, 0);
       return grouped ? { kind: "tidied", grouped, groups: touched.size } : { kind: "nothing-to-do" };
-    } finally {
-      ports.sorting([]);
-    }
+    });
+    ports.sorting([]);
+    return outcome.ok ? outcome.value : failed({ kind: "unexpected", detail: detailOf(outcome.problem) });
   }
 
   // src/browser/zen.ts
@@ -566,12 +561,8 @@ ${tab.url ?? ""}`;
   var memoryPath = () => PathUtils.join(PathUtils.profileDir, MEMORY_FILE);
   var isMemory = (value) => isRecord(value) && value.version === 2 && isRecord(value.spaces);
   async function readMemory() {
-    try {
-      const stored = await IOUtils.readJSON(memoryPath());
-      return isMemory(stored) ? stored : EMPTY_MEMORY;
-    } catch {
-      return EMPTY_MEMORY;
-    }
+    const stored = await tryCatch(() => IOUtils.readJSON(memoryPath()));
+    return stored.ok && isMemory(stored.value) ? stored.value : EMPTY_MEMORY;
   }
   async function clearMemory(spaceId) {
     if (!spaceId) return IOUtils.remove(memoryPath(), { ignoreAbsent: true });
@@ -620,19 +611,16 @@ ${tab.url ?? ""}`;
       await IOUtils.writeJSON(memoryPath(), memory);
     },
     async send({ url, headers, body }) {
-      try {
-        const response = await fetch(url, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(body),
-          credentials: "omit",
-          signal: AbortSignal.timeout(6e4)
-        });
-        if (!response.ok) return fail({ kind: "http", status: response.status, detail: (await response.text()).slice(0, 300) });
-        return ok(await response.json());
-      } catch (error) {
-        return fail({ kind: "network", detail: error instanceof Error ? error.message : String(error) });
-      }
+      const unreachable = (thrown) => fail({ kind: "network", detail: detailOf(thrown) });
+      const response = await tryCatch(
+        () => fetch(url, { method: "POST", headers, body: JSON.stringify(body), credentials: "omit", signal: AbortSignal.timeout(6e4) })
+      );
+      if (!response.ok) return unreachable(response.problem);
+      const text = await tryCatch(() => response.value.text());
+      if (!text.ok) return unreachable(text.problem);
+      if (!response.value.ok) return fail({ kind: "http", status: response.value.status, detail: text.value.slice(0, 300) });
+      const parsed = tryCatch(() => JSON.parse(text.value));
+      return parsed.ok ? ok(parsed.value) : unreachable(parsed.problem);
     },
     sorting(tabs) {
       for (const tab of document.querySelectorAll(`[${SORTING_ATTRIBUTE}]`)) tab.removeAttribute(SORTING_ATTRIBUTE);
@@ -719,10 +707,8 @@ ${ROW_SELECTOR}:has(.${BUTTON_CLASS}[state="running"]) toolbarseparator {
       if (state.kind === "running") return;
       window.clearTimeout(resetTimer);
       show({ kind: "running" });
-      const outcome = await run().catch((error) => {
-        console.error(error);
-        return { kind: "failed", failure: { kind: "send", problem: { kind: "network", detail: String(error) } } };
-      });
+      const ran = await tryCatch(run);
+      const outcome = ran.ok ? ran.value : { kind: "failed", failure: { kind: "unexpected", detail: detailOf(ran.problem) } };
       show({ kind: "finished", outcome });
       if (outcome.kind === "failed") Services.prompt.alert(window, "Zen Tidy", describeFailure(outcome.failure));
       resetTimer = window.setTimeout(() => show({ kind: "idle" }), RESULT_SHOWN_MS);

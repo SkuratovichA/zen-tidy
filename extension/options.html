@@ -18,7 +18,13 @@
       .example { margin-top: 10px; }
       .example .name { font-weight: 600; }
       .example .corrected { font-weight: 400; opacity: 0.7; }
-      .example ul { margin: 4px 0 0; padding-left: 20px; opacity: 0.8; }
+      .space header span, .example .name { min-width: 0; overflow-wrap: anywhere; }
+      .space header button { flex: none; margin-left: 12px; }
+      .example ul { margin: 4px 0 0; padding: 0; list-style: none; }
+      .example li { display: flex; gap: 12px; align-items: baseline; min-width: 0; padding: 2px 0; }
+      .example li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+      .example .tab-title { flex: 1 1 60%; }
+      .example .tab-url { flex: 0 1 40%; text-align: right; opacity: 0.6; font-size: 12px; }
       button { font: inherit; padding: 4px 10px; }
     </style>
   </head>

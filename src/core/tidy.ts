@@ -6,6 +6,7 @@ import { buildMessages, examplesForPrompt } from "./prompt.ts";
 import { buildRequest, describeReplyProblem, describeSettingsProblem, extractReplyText, resolveProvider } from "./provider.ts";
 import type { HttpRequest, ReplyProblem, SettingsProblem } from "./provider.ts";
 import { shareTab } from "./share.ts";
+import { detailOf, tryCatch } from "./domain.ts";
 import type { GroupSnapshot, Memory, Result, Settings, TabFacts, UrlMode } from "./domain.ts";
 
 /** A loose tab, with whatever the browser needs to find it again. */
@@ -47,7 +48,8 @@ export type TidyFailure =
   | { readonly kind: "settings"; readonly problem: SettingsProblem }
   | { readonly kind: "send"; readonly problem: SendProblem }
   | { readonly kind: "reply"; readonly problem: ReplyProblem }
-  | { readonly kind: "plan"; readonly problem: PlanProblem };
+  | { readonly kind: "plan"; readonly problem: PlanProblem }
+  | { readonly kind: "unexpected"; readonly detail: string };
 
 export type TidyOutcome =
   | { readonly kind: "nothing-to-do" }
@@ -61,6 +63,7 @@ export const describeFailure = (failure: TidyFailure): string =>
     .with({ kind: "send", problem: { kind: "network" } }, ({ problem }) => `The provider could not be reached: ${problem.detail}`)
     .with({ kind: "reply" }, ({ problem }) => describeReplyProblem(problem))
     .with({ kind: "plan" }, ({ problem }) => describePlanProblem(problem))
+    .with({ kind: "unexpected" }, ({ detail }) => `Something went wrong: ${detail}`)
     .exhaustive();
 
 const failed = (failure: TidyFailure): TidyOutcome => ({ kind: "failed", failure });
@@ -89,7 +92,7 @@ export async function tidy<Handle>(ports: TidyPorts<Handle>): Promise<TidyOutcom
     : [];
 
   ports.sorting(tabs.map(tab => tab.handle));
-  try {
+  const outcome = await tryCatch(async (): Promise<TidyOutcome> => {
     const existingGroupNames = groups.map(group => group.name).filter(Boolean);
     const sent = await ports.send(
       buildRequest(
@@ -125,7 +128,7 @@ export async function tidy<Handle>(ports: TidyPorts<Handle>): Promise<TidyOutcom
     }
     const grouped = [...touched.values()].reduce((sum, moved) => sum + moved, 0);
     return grouped ? { kind: "tidied", grouped, groups: touched.size } : { kind: "nothing-to-do" };
-  } finally {
-    ports.sorting([]);
-  }
+  });
+  ports.sorting([]);
+  return outcome.ok ? outcome.value : failed({ kind: "unexpected", detail: detailOf(outcome.problem) });
 }

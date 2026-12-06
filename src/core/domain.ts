@@ -70,6 +70,25 @@ export type Result<Value, Problem> =
 export const ok = <Value>(value: Value): Result<Value, never> => ({ ok: true, value });
 export const fail = <Problem>(problem: Problem): Result<never, Problem> => ({ ok: false, problem });
 
+/** Runs code that may throw and hands back what it returned or what it threw, as a value. */
+export function tryCatch<Value>(work: () => Promise<Value>): Promise<Result<Value, unknown>>;
+export function tryCatch<Value>(work: () => Value): Result<Value, unknown>;
+export function tryCatch(work: () => unknown): Result<unknown, unknown> | Promise<Result<unknown, unknown>> {
+  try {
+    const value = work();
+    return isPromiseLike(value) ? Promise.resolve(value).then(ok, fail) : ok(value);
+  } catch (thrown) {
+    return fail(thrown);
+  }
+}
+
+// Not `instanceof Promise`: in the browser a promise made by another global, such as fetch's, is not this script's Promise.
+const isPromiseLike = (value: unknown): value is PromiseLike<unknown> =>
+  typeof value === "object" && value !== null && "then" in value && typeof value.then === "function";
+
+/** What a thrown value says, for a message shown to the user. */
+export const detailOf = (thrown: unknown): string => (thrown instanceof Error ? thrown.message : String(thrown));
+
 /** True when `value` is one of the listed literals. */
 export const isOneOf = <const Options extends readonly string[]>(
   options: Options,

@@ -76,7 +76,11 @@ function exampleView(example: unknown): HTMLElement | null {
   const list = element("ul");
   for (const tab of example.tabs) {
     if (!isRecord(tab) || typeof tab.title !== "string") continue;
-    list.append(element("li", typeof tab.url === "string" ? `${tab.title} (${tab.url})` : tab.title));
+    const row = element("li");
+    row.title = typeof tab.url === "string" ? `${tab.title}\n${tab.url}` : tab.title;
+    row.append(element("span", tab.title, "tab-title"));
+    if (typeof tab.url === "string") row.append(element("span", tab.url, "tab-url"));
+    list.append(row);
   }
   if (example.more === true) list.append(element("li", "..."));
   box.append(title, list);

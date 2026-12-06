@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { detailOf, tryCatch } from "../src/core/domain.ts";
 import type { MemoryExample } from "../src/core/domain.ts";
 import { rememberExamples } from "../src/core/memory.ts";
 import { extractJson, parsePlan } from "../src/core/plan.ts";
@@ -221,4 +222,25 @@ test("the settings table covers every setting once and guards what may be stored
   assert.equal(acceptsValue(memory, false), true);
   assert.equal(acceptsValue(memory, "yes"), false);
   assert.equal(specOf("nope"), undefined);
+});
+
+test("tryCatch hands back a value or what was thrown, for plain and async work alike", async () => {
+  assert.deepEqual(tryCatch(() => 1), { ok: true, value: 1 });
+  const boom = new Error("boom");
+  assert.deepEqual(tryCatch(() => { throw boom; }), { ok: false, problem: boom });
+  assert.deepEqual(await tryCatch(async () => 2), { ok: true, value: 2 });
+  assert.deepEqual(await tryCatch(() => Promise.reject(boom)), { ok: false, problem: boom });
+  assert.equal(detailOf(boom), "boom");
+  assert.equal(detailOf("plain"), "plain");
+});
+
+test("extractJson takes the first span that parses and tells garbage from a cut-off reply", () => {
+  assert.deepEqual(extractJson('[1,2] and {"a":1}'), { ok: true, value: [1, 2] });
+  assert.deepEqual(extractJson("I like {braces} a lot"), { ok: false, problem: "no-json" });
+  assert.deepEqual(extractJson('[{"name":"A"'), { ok: false, problem: "unfinished-json" });
+});
+
+test("tryCatch awaits a promise from another realm, which is not an instance of this Promise", async () => {
+  const foreign = { then: (resolve: (value: number) => void) => resolve(3) };
+  assert.deepEqual(await tryCatch(() => foreign), { ok: true, value: 3 });
 });
