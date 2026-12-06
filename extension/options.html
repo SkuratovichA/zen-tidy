@@ -28,8 +28,9 @@
     <label>Provider
       <select data-setting="provider">
         <option value="claude">Claude (Anthropic API)</option>
+        <option value="openrouter">OpenRouter</option>
         <option value="openai">OpenAI</option>
-        <option value="custom">Custom OpenAI-compatible API (OpenRouter, Ollama, ...)</option>
+        <option value="custom">Custom OpenAI-compatible API (Ollama, ...)</option>
       </select>
     </label>
 
@@ -40,7 +41,7 @@
 
     <label>Model
       <input type="text" data-setting="model" placeholder="claude-haiku-5-5" />
-      <small>Empty uses claude-haiku-5-5 with Claude. OpenAI and custom providers need a model name.</small>
+      <small>Empty uses claude-haiku-5-5 with Claude and anthropic/claude-haiku-5.5 with OpenRouter. OpenAI and custom providers need a model name.</small>
     </label>
 
     <label>Effort
@@ -53,7 +54,7 @@
     </label>
 
     <label>API address (custom provider)
-      <input type="text" data-setting="base_url" placeholder="https://openrouter.ai/api/v1" />
+      <input type="text" data-setting="base_url" placeholder="http://localhost:11434/v1" />
     </label>
 
     <label>How to tidy

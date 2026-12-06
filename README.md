@@ -32,9 +32,9 @@ Gmail                      (fits nowhere, stays loose)
 
 | Setting | What it does |
 |---|---|
-| Provider | Claude (default), OpenAI, or any OpenAI-compatible API such as OpenRouter or a local Ollama. |
+| Provider | Claude (default), OpenRouter, OpenAI, or any OpenAI-compatible API such as a local Ollama. |
 | API key | Your own key. Stored in your browser profile's settings, sent only to the provider you chose. This repository contains no key. |
-| Model | Empty means `claude-haiku-5-5` with Claude. |
+| Model | Empty means `claude-haiku-5-5` with Claude and `anthropic/claude-haiku-5.5` with OpenRouter. |
 | Effort | `low` by default. |
 | How to tidy | Your own instructions, in your own words: "group by ticket", "keep everything about one client together". |
 | What to send | Title with site and path, title with site, or title only. Query strings and fragments are never sent. |

@@ -10,11 +10,15 @@
         "value": "claude"
       },
       {
+        "label": "OpenRouter",
+        "value": "openrouter"
+      },
+      {
         "label": "OpenAI",
         "value": "openai"
       },
       {
-        "label": "Custom OpenAI-compatible API (OpenRouter, Ollama, ...)",
+        "label": "Custom OpenAI-compatible API (Ollama, ...)",
         "value": "custom"
       }
     ]
@@ -33,7 +37,7 @@
     "property": "zen-tidy.model",
     "placeholder": "claude-haiku-5-5",
     "defaultValue": "",
-    "description": "Empty uses claude-haiku-5-5 with Claude. OpenAI and custom providers need a model name."
+    "description": "Empty uses claude-haiku-5-5 with Claude and anthropic/claude-haiku-5.5 with OpenRouter. OpenAI and custom providers need a model name."
   },
   {
     "type": "dropdown",

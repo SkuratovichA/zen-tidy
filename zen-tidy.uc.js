@@ -24,6 +24,7 @@ const ZenTidyCore = (() => {
 
   const PROVIDERS = {
     claude: { kind: "anthropic", baseUrl: "https://api.anthropic.com/v1", model: "claude-haiku-5-5" },
+    openrouter: { kind: "openai", baseUrl: "https://openrouter.ai/api/v1", model: "anthropic/claude-haiku-5.5" },
     openai: { kind: "openai", baseUrl: "https://api.openai.com/v1", model: "" },
     custom: { kind: "openai", baseUrl: "", model: "" },
   };

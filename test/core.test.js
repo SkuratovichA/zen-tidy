@@ -165,6 +165,15 @@ test("resolveProvider defaults to Claude Haiku and names what is missing", () =>
   assert.equal(local.apiKey, "");
 });
 
+test("resolveProvider knows OpenRouter's address and its name for Haiku", () => {
+  const resolved = core.resolveProvider({ provider: "openrouter", apiKey: "k", effort: "low" });
+  assert.equal(resolved.baseUrl, "https://openrouter.ai/api/v1");
+  assert.equal(resolved.model, "anthropic/claude-haiku-5.5");
+  const { url, body } = core.buildRequest(resolved, { system: "S", user: "U" });
+  assert.equal(url, "https://openrouter.ai/api/v1/chat/completions");
+  assert.equal(body.reasoning_effort, "low");
+});
+
 test("buildRequest speaks Anthropic Messages to Claude", () => {
   const resolved = core.resolveProvider({ provider: "claude", apiKey: "k", effort: "low" });
   const { url, headers, body } = core.buildRequest(resolved, { system: "S", user: "U" });
