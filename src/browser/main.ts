@@ -57,7 +57,6 @@ function start(): void {
     stop(): void {
       observer.disconnect();
       Services.prefs.removeObserver(CLEAR_MEMORY_PREF, clearObserver);
-      zenPorts.sorting([]);
       buttons.remove();
       style.remove();
       delete window.gZenTidy;

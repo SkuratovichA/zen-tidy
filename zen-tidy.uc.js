@@ -578,11 +578,7 @@ ${tab.url ?? ""}`;
     for (const raw of rawGroups) {
       if (!isRecord(raw) || typeof raw.name !== "string" || !raw.name.trim()) continue;
       const key = raw.name.trim().toLowerCase();
-      const group = byKey.get(key) ?? {
-        name: existingByKey.get(key) ?? raw.name.trim(),
-        existing: existingByKey.has(key),
-        tabIds: []
-      };
+      const group = byKey.get(key) ?? { name: existingByKey.get(key) ?? raw.name.trim(), tabIds: [] };
       for (const id of idsOf(raw)) {
         if (typeof id !== "number" || !Number.isInteger(id) || id < 0 || id >= tabCount || used.has(id)) continue;
         used.add(id);
@@ -590,7 +586,7 @@ ${tab.url ?? ""}`;
       }
       byKey.set(key, group);
     }
-    return ok([...byKey.values()].filter((group) => group.tabIds.length >= (group.existing ? 1 : 2)));
+    return ok([...byKey.values()].filter((group) => group.tabIds.length > 0));
   }
 
   // src/core/prompt.ts
@@ -599,10 +595,11 @@ ${tab.url ?? ""}`;
     "Tabs about one Jira ticket, one GitHub pull request or issue, one document, one trip,",
     "one purchase or one research question belong together, even across different sites.",
     "Name a group after its subject in 1 to 4 words; put a ticket key or PR number first when there is one.",
-    "Prefer an existing group when a tab fits it. Leave a tab out when nothing fits: a group needs at least two tabs."
+    "Prefer an existing group when a tab fits it. A group needs at least two tabs."
   ].join(" ");
   var MEMORY_RULES = "pastGroups shows how this person's tabs were grouped before: follow the same habits and reuse a past name when the subject is the same. A group marked correctedByUser was renamed or rearranged by hand after an earlier tidy, so it outweighs everything else.";
   var OUTPUT_RULES = [
+    "Leave a tab out when nothing fits. Never make a catch-all group such as misc or other.",
     "Reply with JSON only, no prose and no code fence, in this shape:",
     '{"groups":[{"name":"<group name>","tabs":[<tab id>, ...]}]}',
     "Use each tab id at most once. To add tabs to an existing group, reuse its exact name."
@@ -645,7 +642,7 @@ ${tab.url ?? ""}`;
   });
   async function tidy(ports) {
     const tabs = ports.looseTabs();
-    if (tabs.length < 2) return { kind: "nothing-to-do" };
+    if (!tabs.length) return { kind: "nothing-to-do" };
     const settings = ports.settings();
     const provider = resolveProvider(settings);
     if (!provider.ok) return failed({ kind: "settings", problem: provider.problem });
@@ -653,7 +650,6 @@ ${tab.url ?? ""}`;
     const space = ports.spaceId();
     const memory = settings.useMemory ? await ports.readMemory() : null;
     const observed = memory ? rememberExamples(memory.spaces[space]?.examples ?? [], groups.map((group) => snapshot(group, settings.urlMode)), "observed", ports.now()) : [];
-    ports.sorting(tabs.map((tab) => tab.handle));
     const outcome = await tryCatch(async () => {
       const existingGroupNames = groups.map((group) => group.name).filter(Boolean);
       const reply = await ask(
@@ -684,91 +680,8 @@ ${tab.url ?? ""}`;
       const grouped = [...touched.values()].reduce((sum, moved) => sum + moved, 0);
       return grouped ? { kind: "tidied", grouped, groups: touched.size } : { kind: "nothing-to-do" };
     });
-    ports.sorting([]);
     return outcome.ok ? outcome.value : failed({ kind: "unexpected", detail: detailOf(outcome.problem) });
   }
-
-  // src/browser/zen.ts
-  var MEMORY_FILE = "zen-tidy-memory.json";
-  var SORTING_ATTRIBUTE = "zen-tidy-sorting";
-  var memoryPath = () => PathUtils.join(PathUtils.profileDir, MEMORY_FILE);
-  var isMemory = (value) => isRecord(value) && value.version === 2 && isRecord(value.spaces);
-  async function readMemory() {
-    const stored = await tryCatch(() => IOUtils.readJSON(memoryPath()));
-    return stored.ok && isMemory(stored.value) ? stored.value : EMPTY_MEMORY;
-  }
-  async function clearMemory(spaceId) {
-    if (!spaceId) return IOUtils.remove(memoryPath(), { ignoreAbsent: true });
-    const { [spaceId]: _forgotten, ...spaces } = (await readMemory()).spaces;
-    await IOUtils.writeJSON(memoryPath(), { version: 2, spaces });
-  }
-  var prefs = {
-    string: (pref, fallback) => Services.prefs.getPrefType(pref) === Services.prefs.PREF_STRING ? Services.prefs.getStringPref(pref, fallback) : fallback,
-    boolean: (pref, fallback) => Services.prefs.getPrefType(pref) === Services.prefs.PREF_BOOL ? Services.prefs.getBoolPref(pref, fallback) : fallback
-  };
-  var activeSpace = () => gZenWorkspaces?.activeWorkspace || "default";
-  var inActiveSpace = (tab) => {
-    const own = tab.getAttribute("zen-workspace-id");
-    return !gZenWorkspaces?.activeWorkspace || !own || own === gZenWorkspaces.activeWorkspace;
-  };
-  var isLoose = (tab) => tab.isConnected && !tab.pinned && !tab.closing && !tab.group && !tab.hasAttribute("zen-essential") && !tab.hasAttribute("zen-glance-tab") && !tab.hasAttribute("zen-empty-tab") && inActiveSpace(tab);
-  var facts = (tab) => ({ title: tab.label, url: tab.linkedBrowser?.currentURI?.spec ?? "" });
-  var plainGroups = () => (gBrowser.tabGroups ?? []).filter(
-    (group) => !group.isZenFolder && !group.pinned && group.tabs.length > 0 && group.tabs.every((tab) => !tab.pinned && inActiveSpace(tab))
-  );
-  function looseTabs() {
-    const selected = gBrowser.selectedTabs.length > 1 ? new Set(gBrowser.selectedTabs) : null;
-    return gBrowser.tabs.filter((tab) => isLoose(tab) && (!selected || selected.has(tab))).map((tab) => ({ ...facts(tab), handle: tab }));
-  }
-  var zenPorts = {
-    settings: () => readSettings(prefs),
-    spaceId: activeSpace,
-    looseTabs,
-    groups: () => plainGroups().map((group) => ({ groupId: group.id, name: group.label, tabs: group.tabs.map(facts) })),
-    addToGroup(groupId, tabs) {
-      const group = plainGroups().find((each) => each.id === groupId);
-      const members = tabs.filter(isLoose);
-      if (!group || !members.length) return 0;
-      group.addTabs(members);
-      return members.length;
-    },
-    createGroup(name, tabs) {
-      const members = tabs.filter(isLoose);
-      const first = members[0];
-      if (!first || members.length < 2) return null;
-      const group = gBrowser.addTabGroup(members, { label: name, insertBefore: first });
-      return group ? { groupId: group.id, moved: members.length } : null;
-    },
-    readMemory,
-    writeMemory: async (memory) => {
-      await IOUtils.writeJSON(memoryPath(), memory);
-    },
-    async send({ url, headers, body }) {
-      const unreachable = (thrown) => fail({ kind: "network", detail: detailOf(thrown) });
-      const response = await tryCatch(
-        () => fetch(url, {
-          headers,
-          credentials: "omit",
-          signal: AbortSignal.timeout(6e4),
-          ...body ? { method: "POST", body: JSON.stringify(body) } : {}
-        })
-      );
-      if (!response.ok) return unreachable(response.problem);
-      const text = await tryCatch(() => response.value.text());
-      if (!text.ok) return unreachable(text.problem);
-      if (!response.value.ok) return fail({ kind: "http", status: response.value.status, detail: text.value.slice(0, 300) });
-      const parsed = tryCatch(() => JSON.parse(text.value));
-      return parsed.ok ? ok(parsed.value) : unreachable(parsed.problem);
-    },
-    sorting(tabs) {
-      for (const tab of document.querySelectorAll(`[${SORTING_ATTRIBUTE}]`)) tab.removeAttribute(SORTING_ATTRIBUTE);
-      tabs.forEach((tab, index) => {
-        tab.setAttribute(SORTING_ATTRIBUTE, "");
-        tab.style.setProperty("--zen-tidy-delay", `${index % 8 * 90}ms`);
-      });
-    },
-    now: () => Date.now()
-  };
 
   // src/browser/styles.ts
   var BUTTON_CLASS = "zen-tidy-button";
@@ -790,21 +703,13 @@ ${ROW_SELECTOR}:has(.${BUTTON_CLASS}[state="running"]) toolbarseparator {
   background: linear-gradient(90deg, var(--zen-pinned-separator-color) 0%, var(--zen-primary-color, AccentColor) 50%, var(--zen-pinned-separator-color) 100%) 0 0 / 200% 100%;
   animation: zen-tidy-sweep 1.1s linear infinite;
 }
-.tabbrowser-tab[${SORTING_ATTRIBUTE}] .tab-background {
-  animation: zen-tidy-breathe 1.2s ease-in-out infinite;
-  animation-delay: var(--zen-tidy-delay, 0ms);
-}
 @keyframes zen-tidy-sweep {
   from { background-position: 100% 0; }
   to { background-position: -100% 0; }
 }
-@keyframes zen-tidy-breathe {
-  50% { background-color: color-mix(in srgb, var(--zen-primary-color, AccentColor) 22%, transparent); }
-}
 @media (prefers-reduced-motion: reduce) {
   ${ROW_SELECTOR} .${BUTTON_CLASS} .toolbarbutton-text,
-  ${ROW_SELECTOR} toolbarseparator,
-  .tabbrowser-tab[${SORTING_ATTRIBUTE}] .tab-background {
+  ${ROW_SELECTOR} toolbarseparator {
     animation: none !important;
   }
 }
@@ -870,6 +775,80 @@ ${ROW_SELECTOR}:has(.${BUTTON_CLASS}[state="running"]) toolbarseparator {
     return { ensure, remove, press };
   }
 
+  // src/browser/zen.ts
+  var MEMORY_FILE = "zen-tidy-memory.json";
+  var memoryPath = () => PathUtils.join(PathUtils.profileDir, MEMORY_FILE);
+  var isMemory = (value) => isRecord(value) && value.version === 2 && isRecord(value.spaces);
+  async function readMemory() {
+    const stored = await tryCatch(() => IOUtils.readJSON(memoryPath()));
+    return stored.ok && isMemory(stored.value) ? stored.value : EMPTY_MEMORY;
+  }
+  async function clearMemory(spaceId) {
+    if (!spaceId) return IOUtils.remove(memoryPath(), { ignoreAbsent: true });
+    const { [spaceId]: _forgotten, ...spaces } = (await readMemory()).spaces;
+    await IOUtils.writeJSON(memoryPath(), { version: 2, spaces });
+  }
+  var prefs = {
+    string: (pref, fallback) => Services.prefs.getPrefType(pref) === Services.prefs.PREF_STRING ? Services.prefs.getStringPref(pref, fallback) : fallback,
+    boolean: (pref, fallback) => Services.prefs.getPrefType(pref) === Services.prefs.PREF_BOOL ? Services.prefs.getBoolPref(pref, fallback) : fallback
+  };
+  var activeSpace = () => gZenWorkspaces?.activeWorkspace || "default";
+  var inActiveSpace = (tab) => {
+    const own = tab.getAttribute("zen-workspace-id");
+    return !gZenWorkspaces?.activeWorkspace || !own || own === gZenWorkspaces.activeWorkspace;
+  };
+  var isLoose = (tab) => tab.isConnected && !tab.pinned && !tab.closing && !tab.group && !tab.hasAttribute("zen-essential") && !tab.hasAttribute("zen-glance-tab") && !tab.hasAttribute("zen-empty-tab") && inActiveSpace(tab);
+  var facts = (tab) => ({ title: tab.label, url: tab.linkedBrowser?.currentURI?.spec ?? "" });
+  var plainGroups = () => (gBrowser.tabGroups ?? []).filter(
+    (group) => !group.isZenFolder && !group.pinned && group.tabs.length > 0 && group.tabs.every((tab) => !tab.pinned && inActiveSpace(tab))
+  );
+  function looseTabs() {
+    const selected = gBrowser.selectedTabs.length > 1 ? new Set(gBrowser.selectedTabs) : null;
+    return gBrowser.tabs.filter((tab) => isLoose(tab) && (!selected || selected.has(tab))).map((tab) => ({ ...facts(tab), handle: tab }));
+  }
+  var zenPorts = {
+    settings: () => readSettings(prefs),
+    spaceId: activeSpace,
+    looseTabs,
+    groups: () => plainGroups().map((group) => ({ groupId: group.id, name: group.label, tabs: group.tabs.map(facts) })),
+    addToGroup(groupId, tabs) {
+      const group = plainGroups().find((each) => each.id === groupId);
+      const members = tabs.filter(isLoose);
+      if (!group || !members.length) return 0;
+      group.addTabs(members);
+      return members.length;
+    },
+    createGroup(name, tabs) {
+      const members = tabs.filter(isLoose);
+      const first = members[0];
+      if (!first) return null;
+      const group = gBrowser.addTabGroup(members, { label: name, insertBefore: first });
+      return group ? { groupId: group.id, moved: members.length } : null;
+    },
+    readMemory,
+    writeMemory: async (memory) => {
+      await IOUtils.writeJSON(memoryPath(), memory);
+    },
+    async send({ url, headers, body }) {
+      const unreachable = (thrown) => fail({ kind: "network", detail: detailOf(thrown) });
+      const response = await tryCatch(
+        () => fetch(url, {
+          headers,
+          credentials: "omit",
+          signal: AbortSignal.timeout(6e4),
+          ...body ? { method: "POST", body: JSON.stringify(body) } : {}
+        })
+      );
+      if (!response.ok) return unreachable(response.problem);
+      const text = await tryCatch(() => response.value.text());
+      if (!text.ok) return unreachable(text.problem);
+      if (!response.value.ok) return fail({ kind: "http", status: response.value.status, detail: text.value.slice(0, 300) });
+      const parsed = tryCatch(() => JSON.parse(text.value));
+      return parsed.ok ? ok(parsed.value) : unreachable(parsed.problem);
+    },
+    now: () => Date.now()
+  };
+
   // src/browser/main.ts
   var STYLE_ID = "zen-tidy-style";
   var report = (result) => result.ok ? result : { ok: false, problem: describeAskFailure(result.problem) };
@@ -909,7 +888,6 @@ ${ROW_SELECTOR}:has(.${BUTTON_CLASS}[state="running"]) toolbarseparator {
       stop() {
         observer.disconnect();
         Services.prefs.removeObserver(CLEAR_MEMORY_PREF, clearObserver);
-        zenPorts.sorting([]);
         buttons2.remove();
         style.remove();
         delete window.gZenTidy;

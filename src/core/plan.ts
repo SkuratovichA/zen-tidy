@@ -50,7 +50,7 @@ const idsOf = (raw: Record<string, unknown>): readonly unknown[] => {
 /**
  * Turns a model reply into a plan that is safe to apply: unknown and repeated tab ids are dropped,
  * same-named groups are merged, a name matching an existing group takes that group's spelling, and
- * a new group with a single tab is dropped (one tab may still join an existing group).
+ * a group left with no tab is dropped. One tab is enough for a group: a ticket with a single tab is still a subject.
  */
 export function parsePlan(text: string, { tabCount, existingGroupNames }: PlanContext): Result<PlannedGroup[], PlanProblem> {
   const json = extractJson(text);
@@ -60,15 +60,11 @@ export function parsePlan(text: string, { tabCount, existingGroupNames }: PlanCo
 
   const existingByKey = new Map(existingGroupNames.map(name => [name.trim().toLowerCase(), name]));
   const used = new Set<number>();
-  const byKey = new Map<string, { name: string; existing: boolean; tabIds: number[] }>();
+  const byKey = new Map<string, { name: string; tabIds: number[] }>();
   for (const raw of rawGroups) {
     if (!isRecord(raw) || typeof raw.name !== "string" || !raw.name.trim()) continue;
     const key = raw.name.trim().toLowerCase();
-    const group = byKey.get(key) ?? {
-      name: existingByKey.get(key) ?? raw.name.trim(),
-      existing: existingByKey.has(key),
-      tabIds: [],
-    };
+    const group = byKey.get(key) ?? { name: existingByKey.get(key) ?? raw.name.trim(), tabIds: [] };
     for (const id of idsOf(raw)) {
       if (typeof id !== "number" || !Number.isInteger(id) || id < 0 || id >= tabCount || used.has(id)) continue;
       used.add(id);
@@ -76,5 +72,5 @@ export function parsePlan(text: string, { tabCount, existingGroupNames }: PlanCo
     }
     byKey.set(key, group);
   }
-  return ok([...byKey.values()].filter(group => group.tabIds.length >= (group.existing ? 1 : 2)));
+  return ok([...byKey.values()].filter(group => group.tabIds.length > 0));
 }

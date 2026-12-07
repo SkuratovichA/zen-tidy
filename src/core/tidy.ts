@@ -32,13 +32,11 @@ export interface TidyPorts<Handle> {
   groups(): readonly LiveGroup[];
   /** Moves tabs into a group and says how many it moved. */
   addToGroup(groupId: string, tabs: readonly Handle[]): number;
-  /** Makes a group and says which one and how many tabs it took, or null when fewer than two tabs were still loose. */
+  /** Makes a group and says which one and how many tabs it took, or null when none of the tabs was still loose. */
   createGroup(name: string, tabs: readonly Handle[]): { readonly groupId: string; readonly moved: number } | null;
   readMemory(): Promise<Memory>;
   writeMemory(memory: Memory): Promise<void>;
   send: Send;
-  /** Called with the tabs that are about to be sent, and again with none when the tidy ends. */
-  sorting(tabs: readonly Handle[]): void;
   now(): number;
 }
 
@@ -70,7 +68,7 @@ const snapshot = (group: LiveGroup, urlMode: UrlMode): GroupSnapshot => ({
 /** One press of the button: look, ask, apply, remember. */
 export async function tidy<Handle>(ports: TidyPorts<Handle>): Promise<TidyOutcome> {
   const tabs = ports.looseTabs();
-  if (tabs.length < 2) return { kind: "nothing-to-do" };
+  if (!tabs.length) return { kind: "nothing-to-do" };
 
   const settings = ports.settings();
   const provider = resolveProvider(settings);
@@ -84,7 +82,6 @@ export async function tidy<Handle>(ports: TidyPorts<Handle>): Promise<TidyOutcom
     ? rememberExamples(memory.spaces[space]?.examples ?? [], groups.map(group => snapshot(group, settings.urlMode)), "observed", ports.now())
     : [];
 
-  ports.sorting(tabs.map(tab => tab.handle));
   const outcome = await tryCatch(async (): Promise<TidyOutcome> => {
     const existingGroupNames = groups.map(group => group.name).filter(Boolean);
     const reply = await ask(
@@ -119,6 +116,5 @@ export async function tidy<Handle>(ports: TidyPorts<Handle>): Promise<TidyOutcom
     const grouped = [...touched.values()].reduce((sum, moved) => sum + moved, 0);
     return grouped ? { kind: "tidied", grouped, groups: touched.size } : { kind: "nothing-to-do" };
   });
-  ports.sorting([]);
   return outcome.ok ? outcome.value : failed({ kind: "unexpected", detail: detailOf(outcome.problem) });
 }

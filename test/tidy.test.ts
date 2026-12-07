@@ -15,14 +15,13 @@ interface World {
   groups: (LiveGroup & { tabs: TabFacts[] })[];
   memory: Memory;
   requests: HttpRequest[];
-  sorting: number[];
   settings: Settings;
   reply: (request: HttpRequest) => Result<unknown, SendProblem>;
 }
 
 /** A sidebar in memory: tabs are their own handles. */
 function world(overrides: Partial<World> = {}): { state: World; ports: TidyPorts<TabFacts> } {
-  const state: World = { loose: [], groups: [], memory: EMPTY_MEMORY, requests: [], sorting: [], settings: SETTINGS, reply: () => ok({}), ...overrides };
+  const state: World = { loose: [], groups: [], memory: EMPTY_MEMORY, requests: [], settings: SETTINGS, reply: () => ok({}), ...overrides };
   const take = (tabs: readonly TabFacts[]) => {
     const moved = tabs.filter(each => state.loose.includes(each));
     state.loose = state.loose.filter(each => !moved.includes(each));
@@ -40,7 +39,7 @@ function world(overrides: Partial<World> = {}): { state: World; ports: TidyPorts
     },
     createGroup(name, tabs) {
       const moved = take(tabs);
-      if (moved.length < 2) return null;
+      if (!moved.length) return null;
       const groupId = `g${state.groups.length + 1}`;
       state.groups.push({ groupId, name, tabs: moved });
       return { groupId, moved: moved.length };
@@ -52,9 +51,6 @@ function world(overrides: Partial<World> = {}): { state: World; ports: TidyPorts
     send: async request => {
       state.requests.push(request);
       return state.reply(request);
-    },
-    sorting: tabs => {
-      state.sorting.push(tabs.length);
     },
     now: () => 100 + state.requests.length,
   };
@@ -71,7 +67,6 @@ test("tidy sorts loose tabs into new groups, remembers them and reports what it 
   assert.deepEqual(state.loose.map(each => each.title), ["Gmail"]);
   assert.deepEqual(state.groups.map(group => [group.name, group.tabs.length]), [["PROJ-1", 2], ["Lisbon", 2]]);
   assert.deepEqual(state.memory.spaces["space-1"]?.examples.map(example => [example.name, example.corrected]), [["PROJ-1", false], ["Lisbon", false]]);
-  assert.deepEqual(state.sorting, [5, 0], "the tabs are marked while the model thinks and unmarked after");
   assert.ok(!JSON.stringify(state.requests[0]?.body).includes("secret"), "query strings never leave the browser");
 });
 
@@ -81,7 +76,7 @@ test("tidy shows the model the user's corrections and adds tabs to the corrected
 
   // The user renames the group, then opens two more tabs.
   const renamed = first.state.groups.map(group => ({ ...group, name: "Trip to Lisbon" }));
-  const second = world({ ...first.state, groups: renamed, loose: [tab("TAP check-in"), tab("Metro map")], requests: [], sorting: [], reply: claudeSays([{ name: "trip to lisbon", tabs: [0, 1] }]) });
+  const second = world({ ...first.state, groups: renamed, loose: [tab("TAP check-in"), tab("Metro map")], requests: [], reply: claudeSays([{ name: "trip to lisbon", tabs: [0, 1] }]) });
 
   assert.deepEqual(await tidy(second.ports), { kind: "tidied", grouped: 2, groups: 1 });
   const body = second.state.requests[0]?.body;
@@ -92,10 +87,21 @@ test("tidy shows the model the user's corrections and adds tabs to the corrected
   assert.deepEqual(second.state.memory.spaces["space-1"]?.examples.map(example => [example.name, example.corrected, example.tabs.length]), [["Trip to Lisbon", true, 4]]);
 });
 
-test("tidy does nothing with fewer than two loose tabs or an empty plan, and asks nobody when it can tell early", async () => {
-  const lonely = world({ loose: [tab("Gmail")] });
-  assert.deepEqual(await tidy(lonely.ports), { kind: "nothing-to-do" });
-  assert.equal(lonely.state.requests.length, 0);
+test("tidy gives a subject with one tab its own group when the model asks for one", async () => {
+  const loose = [tab("PROJ-1 PR"), tab("PROJ-2 PR"), tab("Gmail")];
+  const { state, ports } = world({ loose, reply: claudeSays([{ name: "PROJ-1", tabs: [0] }, { name: "PROJ-2", tabs: [1] }]) });
+  assert.deepEqual(await tidy(ports), { kind: "tidied", grouped: 2, groups: 2 });
+  assert.deepEqual(state.groups.map(group => [group.name, group.tabs.length]), [["PROJ-1", 1], ["PROJ-2", 1]]);
+  assert.deepEqual(state.loose.map(each => each.title), ["Gmail"]);
+
+  const lonely = world({ loose: [tab("PROJ-3 PR")], reply: claudeSays([{ name: "PROJ-3", tabs: [0] }]) });
+  assert.deepEqual(await tidy(lonely.ports), { kind: "tidied", grouped: 1, groups: 1 }, "a single loose tab is asked about too");
+});
+
+test("tidy does nothing with no loose tab or an empty plan, and asks nobody when it can tell early", async () => {
+  const empty = world({ loose: [] });
+  assert.deepEqual(await tidy(empty.ports), { kind: "nothing-to-do" });
+  assert.equal(empty.state.requests.length, 0);
 
   const unrelated = world({ loose: [tab("a"), tab("b")], reply: claudeSays([]) });
   assert.deepEqual(await tidy(unrelated.ports), { kind: "nothing-to-do" });
@@ -108,7 +114,7 @@ test("tidy leaves memory alone when it is switched off", async () => {
   assert.equal(state.memory, EMPTY_MEMORY);
 });
 
-test("tidy names every way it can fail, touches no tab, and always unmarks the tabs", async () => {
+test("tidy names every way it can fail and touches no tab", async () => {
   const loose = [tab("a"), tab("b")];
   const cases: [Partial<World>, string][] = [
     [{ settings: { ...SETTINGS, apiKey: "" } }, "Paste your API key in Zen Tidy's settings."],
@@ -123,12 +129,11 @@ test("tidy names every way it can fail, touches no tab, and always unmarks the t
     assert.equal(outcome.kind, "failed");
     if (outcome.kind === "failed") assert.equal(describeFailure(outcome.failure), message);
     assert.equal(state.loose.length, 2);
-    assert.equal(state.sorting.at(-1) ?? 0, 0);
   }
 });
 
-test("tidy turns a crash inside the browser into a failure it can describe, and still unmarks the tabs", async () => {
-  const { state, ports } = world({ loose: [tab("a"), tab("b")], reply: claudeSays([{ name: "A", tabs: [0, 1] }]) });
+test("tidy turns a crash inside the browser into a failure it can describe", async () => {
+  const { ports } = world({ loose: [tab("a"), tab("b")], reply: claudeSays([{ name: "A", tabs: [0, 1] }]) });
   const outcome = await tidy({
     ...ports,
     createGroup: () => {
@@ -137,5 +142,4 @@ test("tidy turns a crash inside the browser into a failure it can describe, and 
   });
   assert.deepEqual(outcome, { kind: "failed", failure: { kind: "unexpected", detail: "the sidebar is gone" } });
   assert.equal(describeFailure({ kind: "unexpected", detail: "the sidebar is gone" }), "Something went wrong: the sidebar is gone");
-  assert.equal(state.sorting.at(-1), 0);
 });

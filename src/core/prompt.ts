@@ -5,13 +5,15 @@ export const DEFAULT_PROMPT = [
   "Tabs about one Jira ticket, one GitHub pull request or issue, one document, one trip,",
   "one purchase or one research question belong together, even across different sites.",
   "Name a group after its subject in 1 to 4 words; put a ticket key or PR number first when there is one.",
-  "Prefer an existing group when a tab fits it. Leave a tab out when nothing fits: a group needs at least two tabs.",
+  "Prefer an existing group when a tab fits it. A group needs at least two tabs.",
 ].join(" ");
 
 const MEMORY_RULES =
   "pastGroups shows how this person's tabs were grouped before: follow the same habits and reuse a past name when the subject is the same. A group marked correctedByUser was renamed or rearranged by hand after an earlier tidy, so it outweighs everything else.";
 
+// What holds under any prompt, the person's own included: their words say how to group, not what to do with the rest.
 const OUTPUT_RULES = [
+  "Leave a tab out when nothing fits. Never make a catch-all group such as misc or other.",
   "Reply with JSON only, no prose and no code fence, in this shape:",
   '{"groups":[{"name":"<group name>","tabs":[<tab id>, ...]}]}',
   "Use each tab id at most once. To add tabs to an existing group, reuse its exact name.",

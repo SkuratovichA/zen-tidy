@@ -7,7 +7,6 @@ import type { LooseTab, TidyPorts } from "../core/tidy.ts";
 // Zen's sidebar, preferences and profile folder behind the ports a tidy needs.
 
 const MEMORY_FILE = "zen-tidy-memory.json";
-export const SORTING_ATTRIBUTE = "zen-tidy-sorting";
 
 const memoryPath = (): string => PathUtils.join(PathUtils.profileDir, MEMORY_FILE);
 
@@ -83,7 +82,7 @@ export const zenPorts: TidyPorts<ZenTab> = {
   createGroup(name, tabs) {
     const members = tabs.filter(isLoose);
     const first = members[0];
-    if (!first || members.length < 2) return null;
+    if (!first) return null;
     const group = gBrowser.addTabGroup(members, { label: name, insertBefore: first });
     return group ? { groupId: group.id, moved: members.length } : null;
   },
@@ -109,14 +108,6 @@ export const zenPorts: TidyPorts<ZenTab> = {
     if (!response.value.ok) return fail({ kind: "http", status: response.value.status, detail: text.value.slice(0, 300) });
     const parsed = tryCatch<unknown>(() => JSON.parse(text.value));
     return parsed.ok ? ok(parsed.value) : unreachable(parsed.problem);
-  },
-
-  sorting(tabs) {
-    for (const tab of document.querySelectorAll(`[${SORTING_ATTRIBUTE}]`)) tab.removeAttribute(SORTING_ATTRIBUTE);
-    tabs.forEach((tab, index) => {
-      tab.setAttribute(SORTING_ATTRIBUTE, "");
-      tab.style.setProperty("--zen-tidy-delay", `${(index % 8) * 90}ms`);
-    });
   },
 
   now: () => Date.now(),

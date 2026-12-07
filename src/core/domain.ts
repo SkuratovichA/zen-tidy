@@ -48,7 +48,6 @@ export const EMPTY_MEMORY: Memory = { version: 2, spaces: {} };
 /** One group of the model's plan after validation; `tabIds` index the tabs that were sent. */
 export interface PlannedGroup {
   readonly name: string;
-  readonly existing: boolean;
   readonly tabIds: readonly number[];
 }
 

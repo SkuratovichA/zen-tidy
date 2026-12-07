@@ -2,7 +2,6 @@
 // These are not published types; each member was checked against Zen 1.25.1b.
 
 interface ZenTab extends XULElement {
-  readonly style: CSSStyleDeclaration;
   readonly label: string;
   readonly pinned: boolean;
   readonly closing: boolean;

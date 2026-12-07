@@ -55,6 +55,15 @@ test("buildMessages falls back to the built-in prompt and omits empty sections",
   assert.deepEqual(Object.keys(JSON.parse(user)), ["tabs"]);
 });
 
+test("buildMessages tells the model to leave a tab out and to make no catch-all group, whatever the prompt says", () => {
+  const RULE = "Leave a tab out when nothing fits. Never make a catch-all group such as misc or other.";
+  for (const prompt of ["Group by Jira ticket.", ""]) {
+    const { system } = buildMessages({ prompt, tabs: [{ title: "a" }], existingGroups: [], pastGroups: [] });
+    assert.equal(system.split(RULE).length, 2, `once under the prompt "${prompt}"`);
+    assert.equal(system.split("Leave a tab out").length, 2, "and the built-in prompt does not say it a second time");
+  }
+});
+
 const plan = (text: string, tabCount: number, existingGroupNames: string[] = []) => parsePlan(text, { tabCount, existingGroupNames });
 
 test("parsePlan reads JSON wrapped in prose and a code fence", () => {
@@ -62,28 +71,40 @@ test("parsePlan reads JSON wrapped in prose and a code fence", () => {
   assert.deepEqual(plan(reply, 5), {
     ok: true,
     value: [
-      { name: "PROJ-142 login", existing: false, tabIds: [0, 1] },
-      { name: "Lisbon", existing: false, tabIds: [2, 3] },
+      { name: "PROJ-142 login", tabIds: [0, 1] },
+      { name: "Lisbon", tabIds: [2, 3] },
     ],
   });
 });
 
-test("parsePlan drops unknown ids, repeated ids, non-numbers and single-tab new groups", () => {
+test("parsePlan drops unknown ids, repeated ids, non-numbers and a group left with no tab", () => {
   const reply = JSON.stringify({
-    groups: [{ name: "A", tabs: [0, 1, 99, "2", 1.5, -1] }, { name: "B", tabs: [1, 2] }, { name: "C", tabs: [3, 4] }, { name: "", tabs: [3] }, { name: "D" }, "junk"],
+    groups: [{ name: "A", tabs: [0, 1, 99, "2", 1.5, -1] }, { name: "B", tabs: [1] }, { name: "C", tabs: [3, 4] }, { name: "", tabs: [3] }, { name: "D" }, "junk"],
   });
   assert.deepEqual(plan(reply, 5), {
     ok: true,
     value: [
-      { name: "A", existing: false, tabIds: [0, 1] },
-      { name: "C", existing: false, tabIds: [3, 4] },
+      { name: "A", tabIds: [0, 1] },
+      { name: "C", tabIds: [3, 4] },
+    ],
+  });
+});
+
+test("parsePlan keeps a group of one tab: a ticket with a single tab is still a subject", () => {
+  const reply = '{"groups":[{"name":"PROJ-142","tabs":[0]},{"name":"PROJ-150","tabs":[1]},{"name":"claude artifacts","tabs":[2]}]}';
+  assert.deepEqual(plan(reply, 4), {
+    ok: true,
+    value: [
+      { name: "PROJ-142", tabIds: [0] },
+      { name: "PROJ-150", tabIds: [1] },
+      { name: "claude artifacts", tabIds: [2] },
     ],
   });
 });
 
 test("parsePlan lets one tab join an existing group and keeps the group's own spelling", () => {
   const reply = '[{"name":"lisbon","tabIds":[0]},{"name":"Lisbon ","tabIds":[1]}]';
-  assert.deepEqual(plan(reply, 2, ["Lisbon"]), { ok: true, value: [{ name: "Lisbon", existing: true, tabIds: [0, 1] }] });
+  assert.deepEqual(plan(reply, 2, ["Lisbon"]), { ok: true, value: [{ name: "Lisbon", tabIds: [0, 1] }] });
 });
 
 test("parsePlan names what is wrong with a reply", () => {
